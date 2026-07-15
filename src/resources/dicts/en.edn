@@ -1755,6 +1755,21 @@
  :settings-page/publish-server-url-reset "Reset to default"
  :settings-page/publish-server-url-saved "Publish server URL saved."
 
+ :settings.cognito-endpoint/title "Cognito Endpoint"
+ :settings.cognito-endpoint/default "Logseq Sync (AWS Cognito)"
+ :settings.cognito-endpoint/desc "Set a custom HTTPS endpoint for Cognito authentication, for self-hosted auth servers. This only changes where sign-in requests are sent -- your username, password, and session are still handled using Cognito's standard protocol, so a self-hosted endpoint must implement it. Your Logseq authentication tokens will be sent to this server, so only use a trusted URL. Leave empty to use official AWS Cognito."
+ :settings.cognito-endpoint/invalid-error "URL must start with https:// or http://"
+ :settings.cognito-endpoint/cleared "Cognito endpoint cleared. Using official AWS Cognito."
+ :settings.cognito-endpoint/saved "Cognito endpoint saved."
+ :settings.cognito-endpoint/reset "Reset to default"
+
+ :settings.oidc-login/title "Self-hosted Sign-in"
+ :settings.oidc-login/desc "Configure a self-hosted OIDC provider (e.g. Dex) as an additional way to sign in, using a standard OAuth2 Authorization Code + PKCE flow. This adds a \"Sign in with self-hosted provider\" button to the login screen; it doesn't replace or change the existing sign-in option. Your Logseq authentication tokens will be sent to this server, so only use a trusted URL. Leave both endpoints empty to hide this option."
+ :settings.oidc-login/cleared "Self-hosted sign-in cleared."
+ :settings.oidc-login/saved "Self-hosted sign-in saved."
+ :settings.oidc-login/configured "Configured"
+ :settings.oidc-login/not-configured "Not configured"
+
  :shell/input-command-title "Input command"
 
  :shortcut.category/basics "Basics"

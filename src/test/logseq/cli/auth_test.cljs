@@ -188,7 +188,7 @@
 
 (deftest test-refresh-auth-fails-when-token-response-misses-id-token
   (async done
-    (-> (p/with-redefs [auth/oauth-token-request! (fn [_params]
+    (-> (p/with-redefs [auth/oauth-token-request! (fn [_opts _params]
                                                     (p/resolved {:access_token "access-token-only"
                                                                  :refresh_token "refresh-token-1"}))]
           (-> (auth/refresh-auth! {:auth-path "/tmp/auth.json"}

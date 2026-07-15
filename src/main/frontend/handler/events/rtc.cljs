@@ -3,6 +3,7 @@
   (:require [frontend.common.crypt :as crypt]
             [frontend.common.missionary :as c.m]
             [frontend.components.e2ee :as e2ee]
+            [frontend.auth.oidc :as oidc]
             [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
             [frontend.handler.events :as events]
@@ -74,10 +75,15 @@
                                                      :auth/id-token :auth/access-token :auth/refresh-token
                                                      :auth/oauth-token-url :auth/oauth-domain :auth/oauth-client-id
                                                      :user/info])
-                       (seq config/OAUTH-DOMAIN)
+                       (oidc/configured?)
+                       (assoc :auth/oauth-token-url (config/get-custom-oidc-token-endpoint)
+                              :auth/oauth-domain nil
+                              :auth/oauth-client-id (config/get-custom-oidc-client-id))
+
+                       (and (not (oidc/configured?)) (seq config/OAUTH-DOMAIN))
                        (assoc :auth/oauth-domain config/OAUTH-DOMAIN)
 
-                       (seq config/COGNITO-CLIENT-ID)
+                       (and (not (oidc/configured?)) (seq config/COGNITO-CLIENT-ID))
                        (assoc :auth/oauth-client-id config/COGNITO-CLIENT-ID))))
               (dedupe)))
         <init-sync-done? (p/deferred)

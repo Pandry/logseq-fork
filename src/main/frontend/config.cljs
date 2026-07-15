@@ -135,6 +135,80 @@
     (custom-url->publish-api-base custom)
     default-publish-api-base))
 
+(defn get-custom-cognito-endpoint
+  "Read the user-configured custom Cognito user pool endpoint from localStorage.
+   Returns nil when not set or empty, in which case Amplify falls back to the
+   real AWS Cognito endpoint for `REGION`.
+
+   This only overrides *where* auth requests are sent -- the user pool id,
+   app client id, and SRP wire protocol are unchanged, so a server behind this
+   endpoint must still speak real Cognito's InitiateAuth/RespondToAuthChallenge
+   API for USER-POOL-ID / COGNITO-CLIENT-ID above."
+  []
+  (when-not util/node-test?
+    (let [v (.getItem js/localStorage "cognito-endpoint-url")]
+      (when (and (string? v) (not (string/blank? v)))
+        v))))
+
+(defn set-custom-cognito-endpoint!
+  "Persist the custom Cognito user pool endpoint to localStorage. Pass nil or
+   empty string to clear (falls back to real AWS Cognito)."
+  [url]
+  (when-not util/node-test?
+    (if (or (nil? url) (string/blank? url))
+      (.removeItem js/localStorage "cognito-endpoint-url")
+      (.setItem js/localStorage "cognito-endpoint-url" (string/trim url)))))
+
+(defn valid-cognito-endpoint?
+  "Return true when `url` looks like a valid HTTP(S) base URL."
+  [url]
+  (and (string? url)
+       (re-find #"^https?://" url)))
+
+;; --- Self-hosted OIDC login (alternative to the built-in Cognito login) ---
+;; A full standalone OAuth2 Authorization Code + PKCE flow, entirely separate
+;; from get/set-custom-cognito-endpoint above (that one keeps talking
+;; Cognito's own SRP protocol to a different host; this one is a genuinely
+;; different, generic-OIDC-compatible client -- e.g. for use with Dex,
+;; Authelia, or any standard OIDC provider). Hidden from the login screen
+;; entirely unless both an authorize and a token endpoint are configured.
+
+(defn- ls-get [k]
+  (when-not util/node-test?
+    (let [v (.getItem js/localStorage k)]
+      (when (and (string? v) (not (string/blank? v)))
+        v))))
+
+(defn- ls-set! [k v]
+  (when-not util/node-test?
+    (if (or (nil? v) (string/blank? v))
+      (.removeItem js/localStorage k)
+      (.setItem js/localStorage k (string/trim v)))))
+
+(defn get-custom-oidc-client-id [] (ls-get "oidc-login-client-id"))
+(defn set-custom-oidc-client-id! [v] (ls-set! "oidc-login-client-id" v))
+
+(defn get-custom-oidc-scope [] (ls-get "oidc-login-scope"))
+(defn set-custom-oidc-scope! [v] (ls-set! "oidc-login-scope" v))
+
+(defn get-custom-oidc-authorize-endpoint [] (ls-get "oidc-login-authorize-endpoint"))
+(defn set-custom-oidc-authorize-endpoint! [v] (ls-set! "oidc-login-authorize-endpoint" v))
+
+(defn get-custom-oidc-token-endpoint [] (ls-get "oidc-login-token-endpoint"))
+(defn set-custom-oidc-token-endpoint! [v] (ls-set! "oidc-login-token-endpoint" v))
+
+(defn valid-oidc-endpoint?
+  [url]
+  (and (string? url) (re-find #"^https?://" url)))
+
+(defn self-hosted-oidc-login-configured?
+  "The self-hosted OIDC \"Sign in with self-hosted provider\" option is only
+   shown when both endpoints are set -- otherwise the login screen is
+   unchanged from today."
+  []
+  (boolean (and (seq (get-custom-oidc-authorize-endpoint))
+                (seq (get-custom-oidc-token-endpoint)))))
+
 ;; Feature flags
 ;; =============
 

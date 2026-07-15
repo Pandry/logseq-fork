@@ -1,6 +1,7 @@
 (ns mobile.deeplink
   "Share/open link"
   (:require [clojure.string :as string]
+            [frontend.auth.oidc :as oidc]
             [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
             [frontend.db.async :as db-async]
@@ -55,9 +56,15 @@
           (notification/show! (t :deeplink/open-graph-error graph-id) :error false))))))
 
 (defn deeplink [url]
+  (js/console.log "[deeplink] received url:" url)
+  (notification/show! (str "[deeplink] received: " url) :info false)
   (let [url-target (url-util/parse-web-url-target url)]
+    (js/console.log "[deeplink] parse-web-url-target result:" (clj->js url-target))
     (if (seq url-target)
-      (handle-web-url-target! url-target)
+      (do
+        (js/console.log "[deeplink] routing to handle-web-url-target!")
+        (notification/show! (str "[deeplink] MATCHED web-url-target, skipping auth-callback: " (pr-str url-target)) :warning false)
+        (handle-web-url-target! url-target))
       (let [url (string/replace url "logseq.com/" "")
             ^js/Uri parsed-url (.parse Uri url)
             hostname (.getDomain parsed-url)
@@ -73,7 +80,16 @@
                        (remove #(= (:url %) config/demo-repo))
                        (map :url))
             repo-names (map #(get-graph-name-fn %) repos)]
+        (js/console.log "[deeplink] hostname=" hostname "pathname=" pathname)
+        (notification/show! (str "[deeplink] hostname=" hostname " pathname=" pathname) :info false)
         (cond
+          (= hostname "auth-callback")
+          (let [code (.get search-params "code")
+                state-param (.get search-params "state")]
+            (js/console.log "[deeplink] matched auth-callback, code present?" (boolean code) "state present?" (boolean state-param))
+            (notification/show! (str "[deeplink] MATCHED auth-callback, code?" (boolean code) " state?" (boolean state-param)) :success false)
+            (oidc/handle-callback! code state-param))
+
           (and (= hostname "mobile") (= pathname "/go/audio"))
           (state/pub-event! [:mobile/start-audio-record])
 

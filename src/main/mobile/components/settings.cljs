@@ -286,6 +286,22 @@
           custom
           "Logseq Sync")]]
 
+      [:div.mobile-setting-item
+       {:on-click #(state/pub-event! [:go/cognito-endpoint-settings])}
+       [:span.text-base (t :settings.cognito-endpoint/title)]
+       [:span.text-sm.opacity-70
+        (if-let [custom (config/get-custom-cognito-endpoint)]
+          custom
+          (t :settings.cognito-endpoint/default))]]
+
+      [:div.mobile-setting-item
+       {:on-click #(state/pub-event! [:go/oidc-login-settings])}
+       [:span.text-base (t :settings.oidc-login/title)]
+       [:span.text-sm.opacity-70
+        (if (config/self-hosted-oidc-login-configured?)
+          (t :settings.oidc-login/configured)
+          (t :settings.oidc-login/not-configured))]]
+
       (when login?
         [:div.mobile-setting-item
          {:on-click (fn []

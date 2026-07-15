@@ -7,6 +7,7 @@
             [frontend.components.email :as email-component]
             [frontend.components.shortcut :as shortcut]
             [frontend.components.svg :as svg]
+            [frontend.components.user.login :as user-login]
             [frontend.config :as config]
             [frontend.context.i18n :refer [interpolate-rich-text-node locale-join-rich-text-node locale-format-date t]]
             [frontend.date :as date]
@@ -741,6 +742,150 @@
    {:left-label (t :settings-page/publish-server-url)
     :action (publish-server-url-button)}))
 
+(hsx/defc cognito-endpoint-settings-container
+  []
+  (let [current-url (config/get-custom-cognito-endpoint)
+        [url set-url!] (hooks/use-state (or current-url ""))
+        reset-url! (fn []
+                     (config/set-custom-cognito-endpoint! nil)
+                     (set-url! "")
+                     (user-login/setup-configure!)
+                     (notification/show! (t :settings.cognito-endpoint/cleared) :success))]
+    [:div.cp__settings-cognito-endpoint-cnt
+     [:h1.mb-2.text-2xl.font-bold (t :settings.cognito-endpoint/title)]
+     [:div.p-2
+      [:p.text-sm.opacity-70.mb-4 (t :settings.cognito-endpoint/desc)]
+      [:p
+       [:label
+        [:strong "URL"]
+        [:input.form-input.is-small
+         {:value url
+          :placeholder "https://cognito-idp.us-east-1.amazonaws.com"
+          :style {:width "100%"}
+          :on-change #(set-url! (util/evalue %))}]]]
+      [:p.pt-2.flex.gap-2
+       (shui/button
+        {:size :sm
+         :on-click (fn []
+                     (let [trimmed (string/trim url)]
+                       (if (string/blank? trimmed)
+                         (reset-url!)
+                         (if-not (config/valid-cognito-endpoint? trimmed)
+                           (notification/show! (t :settings.cognito-endpoint/invalid-error) :error)
+                           (do
+                             (config/set-custom-cognito-endpoint! trimmed)
+                             (user-login/setup-configure!)
+                             (notification/show! (t :settings.cognito-endpoint/saved) :success))))))}
+        (t :ui/save))
+       (when (seq url)
+         (shui/button
+          {:size :sm
+           :variant :outline
+           :on-click (fn [] (reset-url!))}
+          (t :settings.cognito-endpoint/reset)))]]]))
+
+(hsx/defc cognito-endpoint-button
+  []
+  (let [current-url (config/get-custom-cognito-endpoint)]
+    (ui/button [:span.flex.items-center
+                [:span.pr-1
+                 (if (seq current-url)
+                   current-url
+                   (t :settings.cognito-endpoint/default))]
+                (ui/icon "edit")]
+               :class "text-sm"
+               :on-click #(state/pub-event! [:go/cognito-endpoint-settings]))))
+
+(defn cognito-endpoint-row []
+  (row-with-button-action
+   {:left-label (t :settings.cognito-endpoint/title)
+    :action (cognito-endpoint-button)}))
+
+(hsx/defc oidc-login-settings-container
+  []
+  (let [[client-id set-client-id!] (hooks/use-state (or (config/get-custom-oidc-client-id) ""))
+        [scope set-scope!] (hooks/use-state (or (config/get-custom-oidc-scope) ""))
+        [authorize-endpoint set-authorize-endpoint!]
+        (hooks/use-state (or (config/get-custom-oidc-authorize-endpoint) ""))
+        [token-endpoint set-token-endpoint!]
+        (hooks/use-state (or (config/get-custom-oidc-token-endpoint) ""))
+        clear! (fn []
+                 (let [was-configured? (config/self-hosted-oidc-login-configured?)]
+                   (config/set-custom-oidc-client-id! nil)
+                   (config/set-custom-oidc-scope! nil)
+                   (config/set-custom-oidc-authorize-endpoint! nil)
+                   (config/set-custom-oidc-token-endpoint! nil)
+                   (set-client-id! "") (set-scope! "")
+                   (set-authorize-endpoint! "") (set-token-endpoint! "")
+                   (when was-configured?
+                     ;; Whatever session exists was authenticated against a
+                     ;; provider we're no longer configured to trust or talk
+                     ;; to -- don't leave it signed in.
+                     (user-handler/logout))
+                   (notification/show! (t :settings.oidc-login/cleared) :success)))
+        save! (fn []
+                (let [authorize-trimmed (string/trim authorize-endpoint)
+                      token-trimmed (string/trim token-endpoint)]
+                  (cond
+                    (and (string/blank? authorize-trimmed) (string/blank? token-trimmed))
+                    (clear!)
+
+                    (or (not (config/valid-oidc-endpoint? authorize-trimmed))
+                        (not (config/valid-oidc-endpoint? token-trimmed)))
+                    (notification/show! (t :settings.cognito-endpoint/invalid-error) :error)
+
+                    :else
+                    (do
+                      (config/set-custom-oidc-client-id! client-id)
+                      (config/set-custom-oidc-scope! scope)
+                      (config/set-custom-oidc-authorize-endpoint! authorize-trimmed)
+                      (config/set-custom-oidc-token-endpoint! token-trimmed)
+                      (notification/show! (t :settings.oidc-login/saved) :success)))))]
+    [:div.cp__settings-oidc-login-cnt
+     [:h1.mb-2.text-2xl.font-bold (t :settings.oidc-login/title)]
+     [:div.p-2
+      [:p.text-sm.opacity-70.mb-4 (t :settings.oidc-login/desc)]
+      [:p [:label [:strong "Client ID"]
+           [:input.form-input.is-small
+            {:value client-id :style {:width "100%"}
+             :on-change #(set-client-id! (util/evalue %))}]]]
+      [:p.mt-2 [:label [:strong "Authorize Endpoint"]
+                [:input.form-input.is-small
+                 {:value authorize-endpoint :style {:width "100%"}
+                  :placeholder "https://auth.example.com/auth"
+                  :on-change #(set-authorize-endpoint! (util/evalue %))}]]]
+      [:p.mt-2 [:label [:strong "Token Endpoint"]
+                [:input.form-input.is-small
+                 {:value token-endpoint :style {:width "100%"}
+                  :placeholder "https://auth.example.com/token"
+                  :on-change #(set-token-endpoint! (util/evalue %))}]]]
+      [:p.mt-2 [:label [:strong "Scope (optional)"]
+                [:input.form-input.is-small
+                 {:value scope :style {:width "100%"}
+                  :placeholder "openid email profile offline_access"
+                  :on-change #(set-scope! (util/evalue %))}]]]
+      [:p.pt-2.flex.gap-2
+       (shui/button {:size :sm :on-click save!} (t :ui/save))
+       (when (or (seq authorize-endpoint) (seq token-endpoint))
+         (shui/button {:size :sm :variant :outline :on-click clear!}
+                      (t :settings.cognito-endpoint/reset)))]]]))
+
+(hsx/defc oidc-login-button
+  []
+  (ui/button [:span.flex.items-center
+              [:span.pr-1
+               (if (config/self-hosted-oidc-login-configured?)
+                 (t :settings.oidc-login/configured)
+                 (t :settings.oidc-login/not-configured))]
+              (ui/icon "edit")]
+             :class "text-sm"
+             :on-click #(state/pub-event! [:go/oidc-login-settings])))
+
+(defn oidc-login-row []
+  (row-with-button-action
+   {:left-label (t :settings.oidc-login/title)
+    :action (oidc-login-button)}))
+
 (hsx/defc user-proxy-settings
   [{:keys [type protocol host port] :as agent-opts}]
   (ui/button [:span.flex.items-center
@@ -904,6 +1049,8 @@
      (when-not (mobile-util/native-platform?) (developer-mode-row t developer-mode?))
      (sync-server-url-row)
      (publish-server-url-row)
+     (cognito-endpoint-row)
+     (oidc-login-row)
      (when (util/electron?) (https-user-agent-row https-agent-opts))
      (when (util/electron?) (auto-chmod-row t))
      ;; (clear-cache-row t)

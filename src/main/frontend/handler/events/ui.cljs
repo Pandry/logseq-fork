@@ -107,6 +107,16 @@
    (settings/publish-server-url-settings-container)
    {:id :publish-server-panel :center? true :class "lg:max-w-2xl"}))
 
+(defmethod events/handle :go/cognito-endpoint-settings [[_]]
+  (shui/dialog-open!
+   (settings/cognito-endpoint-settings-container)
+   {:id :cognito-endpoint-panel :center? true :class "lg:max-w-2xl"}))
+
+(defmethod events/handle :go/oidc-login-settings [[_]]
+  (shui/dialog-open!
+   (settings/oidc-login-settings-container)
+   {:id :oidc-login-panel :center? true :class "lg:max-w-2xl"}))
+
 (defmethod events/handle :redirect-to-home [_]
   (page-handler/create-today-journal!)
   (when (util/capacitor?)

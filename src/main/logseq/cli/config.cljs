@@ -103,7 +103,19 @@
       (assoc :output-format (output-mode/parse (gobj/get env "LOGSEQ_CLI_OUTPUT")))
 
       (seq (gobj/get env "LOGSEQ_CLI_CONFIG"))
-      (assoc :config-path (gobj/get env "LOGSEQ_CLI_CONFIG")))))
+      (assoc :config-path (gobj/get env "LOGSEQ_CLI_CONFIG"))
+
+      (seq (gobj/get env "LOGSEQ_CLI_OAUTH_CLIENT_ID"))
+      (assoc :oauth-client-id (gobj/get env "LOGSEQ_CLI_OAUTH_CLIENT_ID"))
+
+      (seq (gobj/get env "LOGSEQ_CLI_OAUTH_SCOPE"))
+      (assoc :oauth-scope (gobj/get env "LOGSEQ_CLI_OAUTH_SCOPE"))
+
+      (seq (gobj/get env "LOGSEQ_CLI_OAUTH_AUTHORIZE_ENDPOINT"))
+      (assoc :oauth-authorize-endpoint (gobj/get env "LOGSEQ_CLI_OAUTH_AUTHORIZE_ENDPOINT"))
+
+      (seq (gobj/get env "LOGSEQ_CLI_OAUTH_TOKEN_ENDPOINT"))
+      (assoc :oauth-token-endpoint (gobj/get env "LOGSEQ_CLI_OAUTH_TOKEN_ENDPOINT")))))
 
 (defn resolve-config
   [opts]
@@ -114,7 +126,13 @@
                   :output-format nil
                   :root-dir (root-dir/default-root-dir)
                   :ws-url "wss://api.logseq.io/sync/%s"
-                  :http-base "https://api.logseq.io"}
+                  :http-base "https://api.logseq.io"
+                  ;; nil = use real Cognito/AWS; set to point `logseq login`/`logseq logout`
+                  ;; at a self-hosted OIDC provider (e.g. Dex) instead.
+                  :oauth-client-id nil
+                  :oauth-scope nil
+                  :oauth-authorize-endpoint nil
+                  :oauth-token-endpoint nil}
         env (env-config)
         root-dir (root-dir/normalize-root-dir
                   (or (:root-dir opts)

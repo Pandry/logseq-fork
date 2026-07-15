@@ -31,6 +31,7 @@
             [electron.utils :as utils]
             [electron.window :as win]
             [electron.graph-switch-flow :as graph-switch-flow]
+            [logseq.cli.auth :as cli-auth]
             [logseq.cli.common :as cli-common]
             [logseq.common.config :as common-config]
             [logseq.common.graph :as common-graph]
@@ -589,6 +590,32 @@
       (keyword? command) (name command)
       (string? command) command
       :else nil)))
+
+(def ^:private desktop-oidc-callback-port 8766)
+
+(defmethod handle :oidcLogin
+  [_window [_ {:keys [client-id authorize-endpoint token-endpoint scope]}]]
+  (if (or (string/blank? authorize-endpoint) (string/blank? token-endpoint))
+    (p/rejected (ex-info "missing OIDC endpoint configuration"
+                         {:code :missing-oidc-config}))
+    (-> (cli-auth/run-oauth-login-flow!
+         {:callback-port desktop-oidc-callback-port
+          :oauth-client-id client-id
+          :oauth-authorize-endpoint authorize-endpoint
+          :oauth-token-endpoint token-endpoint
+          :oauth-scope scope
+          :login-timeout-ms 300000})
+        (p/then (fn [auth-data]
+                  {:id-token (:id-token auth-data)
+                   :access-token (:access-token auth-data)
+                   :refresh-token (:refresh-token auth-data)
+                   :sub (:sub auth-data)
+                   :email (:email auth-data)}))
+        (p/catch (fn [error]
+                   (p/rejected (ex-info (or (ex-message error) "OIDC login failed")
+                                        (merge {:code :oidc-login-failed}
+                                               (ex-data error))
+                                        error)))))))
 
 (defn set-ipc-handler! [window]
   (let [main-channel "main"]
