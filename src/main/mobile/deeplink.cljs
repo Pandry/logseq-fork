@@ -1,6 +1,7 @@
 (ns mobile.deeplink
   "Share/open link"
   (:require [clojure.string :as string]
+            [frontend.auth.oidc :as oidc]
             [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
             [frontend.db.async :as db-async]
@@ -74,6 +75,10 @@
                        (map :url))
             repo-names (map #(get-graph-name-fn %) repos)]
         (cond
+          (= hostname "auth-callback")
+          (oidc/handle-mobile-callback! (.get search-params "code")
+                                        (.get search-params "state"))
+
           (and (= hostname "mobile") (= pathname "/go/audio"))
           (state/pub-event! [:mobile/start-audio-record])
 

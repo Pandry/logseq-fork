@@ -14,9 +14,9 @@
   [:or
    [:= :logout]
    [:map
-    [:email :string]
+    [:email {:optional true} :string]
     [:sub :string]
-    [:cognito:username :string]]])
+    [:cognito:username {:optional true} :string]]])
 
 (def ^:private current-login-user-validator (ma/validator current-login-user-schema))
 (def *current-login-user (atom nil :validator current-login-user-validator))

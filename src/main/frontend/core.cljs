@@ -2,6 +2,7 @@
   "Entry ns for the mobile, browser and electron frontend apps"
   {:dev/always true}
   (:require ["react-dom/client" :as rdc]
+            [frontend.auth.oidc :as oidc]
             [frontend.background-tasks]
             [frontend.common-keywords]
             [frontend.components.plugins :as plugins]
@@ -74,6 +75,8 @@
     (when config/dev?
       (md/start!))
     (set-router!)
+
+    (oidc/handle-web-callback!)
 
     (.render ^js root (page/current-page))
 

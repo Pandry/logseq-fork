@@ -61,10 +61,11 @@
          (.decode (new js/TextDecoder "utf-8") arr)))
 
      (defn parse-jwt [jwt]
-       (some-> jwt
-               (string/split ".")
-               second
-               (#(base64/decodeString % true))
-               js/JSON.parse
-               (js->clj :keywordize-keys true)
-               (update :cognito:username decode-username)))))
+       (when-let [claims (some-> jwt
+                                 (string/split ".")
+                                 second
+                                 (#(base64/decodeString % true))
+                                 js/JSON.parse
+                                 (js->clj :keywordize-keys true))]
+         (cond-> claims
+           (:cognito:username claims) (update :cognito:username decode-username))))))

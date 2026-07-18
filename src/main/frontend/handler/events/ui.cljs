@@ -15,7 +15,7 @@
             [frontend.components.selection :as selection]
             [frontend.components.settings :as settings]
             [frontend.components.shell :as shell]
-            [frontend.components.user.login :as login]
+            [frontend.auth.oidc :as oidc]
             [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
             [frontend.db :as db]
@@ -35,7 +35,6 @@
             [frontend.handler.repo :as repo-handler]
             [frontend.handler.route :as route-handler]
             [frontend.handler.user :as user-handler]
-            [frontend.mobile.util :as mobile-util]
             [frontend.modules.instrumentation.sentry :as sentry-event]
             [frontend.state :as state]
             [frontend.util :as util]
@@ -106,6 +105,11 @@
   (shui/dialog-open!
    (settings/publish-server-url-settings-container)
    {:id :publish-server-panel :center? true :class "lg:max-w-2xl"}))
+
+(defmethod events/handle :go/login-provider-settings [[_]]
+  (shui/dialog-open!
+   (settings/login-provider-settings-container)
+   {:id :login-provider-panel :center? true :class "lg:max-w-2xl"}))
 
 (defmethod events/handle :redirect-to-home [_]
   (page-handler/create-today-journal!)
@@ -361,13 +365,8 @@
   (hide-action-bar!)
   (state/set-state! :mobile/show-action-bar? false))
 
-(defmethod events/handle :user/logout [[_]]
-  (login/sign-out!))
-
 (defmethod events/handle :user/login [[_]]
-  (if (mobile-util/native-platform?)
-    (route-handler/redirect! {:to :user-login})
-    (login/open-login-modal!)))
+  (oidc/login!))
 
 (defmethod events/handle :asset/dialog-edit-external-url [[_ asset-block pdf-current]]
   (shui/dialog-open!

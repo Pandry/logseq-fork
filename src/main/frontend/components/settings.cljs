@@ -1,6 +1,7 @@
 (ns frontend.components.settings
   (:require [clojure.string :as string]
             [electron.ipc :as ipc]
+            [frontend.auth.oidc :as oidc]
             [frontend.colors :as colors]
             [frontend.common.missionary :as c.m]
             [frontend.components.assets :as assets]
@@ -741,6 +742,124 @@
    {:left-label (t :settings-page/publish-server-url)
     :action (publish-server-url-button)}))
 
+(hsx/defc login-provider-settings-container
+  []
+  (let [[issuer set-issuer!] (hooks/use-state (or (config/get-custom-oauth-issuer) ""))
+        [client-id set-client-id!] (hooks/use-state (or (config/get-custom-oauth-client-id) ""))
+        [scope set-scope!] (hooks/use-state (or (config/get-custom-oauth-scope) ""))
+        [authorize-endpoint set-authorize-endpoint!] (hooks/use-state (or (config/get-custom-oauth-authorize-endpoint) ""))
+        [token-endpoint set-token-endpoint!] (hooks/use-state (or (config/get-custom-oauth-token-endpoint) ""))
+        [logout-endpoint set-logout-endpoint!] (hooks/use-state (or (config/get-custom-oauth-logout-endpoint) ""))
+        [saving? set-saving!] (hooks/use-state false)
+        ;; Existing tokens belong to the previous provider, so changing or
+        ;; clearing the provider always ends the current session.
+        logout-current-session! (fn []
+                                  (when (user-handler/logged-in?)
+                                    (user-handler/logout)))
+        reset-provider! (fn []
+                          (when (config/custom-oauth-provider-configured?)
+                            (logout-current-session!))
+                          (config/clear-custom-oauth-provider!)
+                          (doseq [set-value! [set-issuer! set-client-id! set-scope! set-authorize-endpoint!
+                                              set-token-endpoint! set-logout-endpoint!]]
+                            (set-value! ""))
+                          (notification/show! (t :settings.login-provider/clear-success) :success))
+        save! (fn []
+                (let [issuer' (string/trim issuer)
+                      client-id' (string/trim client-id)
+                      scope' (string/trim scope)
+                      authorize' (string/trim authorize-endpoint)
+                      token' (string/trim token-endpoint)
+                      logout' (string/trim logout-endpoint)]
+                  (cond
+                    (every? string/blank? [issuer' client-id' authorize' token'])
+                    (reset-provider!)
+
+                    (string/blank? client-id')
+                    (notification/show! (t :settings.login-provider/client-id-required-error) :error)
+
+                    (some #(and (seq %) (not (config/valid-oauth-url? %)))
+                          [issuer' authorize' token' logout'])
+                    (notification/show! (t :settings.login-provider/url-invalid-error) :error)
+
+                    :else
+                    (do
+                      (set-saving! true)
+                      (-> (p/let [endpoints (oidc/<resolve-provider-endpoints
+                                             {:issuer issuer'
+                                              :authorize-endpoint authorize'
+                                              :token-endpoint token'
+                                              :logout-endpoint logout'})]
+                            ;; Log out before persisting: logout clears
+                            ;; localStorage, which would wipe freshly saved
+                            ;; provider settings.
+                            (logout-current-session!)
+                            (config/set-custom-oauth-issuer! issuer')
+                            (config/set-custom-oauth-client-id! client-id')
+                            (config/set-custom-oauth-scope! scope')
+                            (config/set-custom-oauth-authorize-endpoint! (:authorize-endpoint endpoints))
+                            (config/set-custom-oauth-token-endpoint! (:token-endpoint endpoints))
+                            (config/set-custom-oauth-logout-endpoint! (:logout-endpoint endpoints))
+                            (notification/show! (t :settings.login-provider/save-success) :success))
+                          (p/catch (fn [error]
+                                     (notification/show!
+                                      (t :settings.login-provider/save-error (or (ex-message error) (str error)))
+                                      :error)))
+                          (p/finally #(set-saving! false)))))))
+        input-field (fn [label value set-value! placeholder]
+                      [:p.mt-2
+                       [:label
+                        [:strong label]
+                        [:input.form-input.is-small
+                         {:value value
+                          :placeholder placeholder
+                          :style {:width "100%"}
+                          :on-change #(set-value! (util/evalue %))}]]])]
+    [:div.cp__settings-login-provider-cnt
+     [:h1.mb-2.text-2xl.font-bold (t :settings.login-provider/title)]
+     [:div.p-2
+      [:p.text-sm.opacity-70.mb-4 (t :settings.login-provider/desc)]
+      (input-field (t :settings.login-provider/issuer-label) issuer set-issuer!
+                   "https://auth.example.com")
+      (input-field (t :settings.login-provider/client-id-label) client-id set-client-id! "")
+      (input-field (t :settings.login-provider/scope-label) scope set-scope!
+                   config/default-custom-oauth-scope)
+      (input-field (t :settings.login-provider/authorize-endpoint-label) authorize-endpoint set-authorize-endpoint!
+                   "https://auth.example.com/authorize")
+      (input-field (t :settings.login-provider/token-endpoint-label) token-endpoint set-token-endpoint!
+                   "https://auth.example.com/token")
+      (input-field (t :settings.login-provider/logout-endpoint-label) logout-endpoint set-logout-endpoint!
+                   "https://auth.example.com/logout")
+      [:p.pt-2.flex.gap-2
+       (shui/button
+        {:size :sm
+         :disabled saving?
+         :on-click save!}
+        (t :ui/save))
+       (when (config/custom-oauth-provider-configured?)
+         (shui/button
+          {:size :sm
+           :variant :outline
+           :disabled saving?
+           :on-click reset-provider!}
+          (t :settings.login-provider/reset)))]]]))
+
+(hsx/defc login-provider-button
+  []
+  (ui/button [:span.flex.items-center
+              [:span.pr-1
+               (if (config/custom-oauth-provider-configured?)
+                 (t :settings.login-provider/custom-label)
+                 (t :settings.login-provider/default-label))]
+              (ui/icon "edit")]
+             :class "text-sm"
+             :on-click #(state/pub-event! [:go/login-provider-settings])))
+
+(defn login-provider-row []
+  (row-with-button-action
+   {:left-label (t :settings.login-provider/title)
+    :action (login-provider-button)}))
+
 (hsx/defc user-proxy-settings
   [{:keys [type protocol host port] :as agent-opts}]
   (ui/button [:span.flex.items-center
@@ -904,6 +1023,7 @@
      (when-not (mobile-util/native-platform?) (developer-mode-row t developer-mode?))
      (sync-server-url-row)
      (publish-server-url-row)
+     (login-provider-row)
      (when (util/electron?) (https-user-agent-row https-agent-opts))
      (when (util/electron?) (auto-chmod-row t))
      ;; (clear-cache-row t)

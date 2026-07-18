@@ -385,11 +385,11 @@
                                           :auth/access-token "access-token"
                                           :auth/refresh-token "refresh-token"
                                           :user/info {:sub "user-1"}}
-                                   (seq config/OAUTH-DOMAIN)
-                                   (assoc :auth/oauth-domain config/OAUTH-DOMAIN)
+                                   (seq (:token-endpoint (config/oauth-provider)))
+                                   (assoc :auth/oauth-token-url (:token-endpoint (config/oauth-provider)))
 
-                                   (seq config/COGNITO-CLIENT-ID)
-                                   (assoc :auth/oauth-client-id config/COGNITO-CLIENT-ID))
+                                   (seq (:client-id (config/oauth-provider)))
+                                   (assoc :auth/oauth-client-id (:client-id (config/oauth-provider))))
                                 (second (first @calls))))
                          (is (= [:thread-api/db-sync-start "demo-graph"]
                                 (second @calls)))

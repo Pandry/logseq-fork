@@ -63,6 +63,10 @@ Supported keys include:
 - `:timeout-ms` - Request timeout in milliseconds.
 - `:login-timeout-ms` - Login callback timeout. Defaults to 5 minutes.
 - `:logout-timeout-ms` - Logout callback timeout. Defaults to 2 minutes.
+- `:oauth-client-id` - OAuth client ID for `logseq login`/`logseq logout`. Defaults to the built-in Logseq client.
+- `:oauth-scope` - OAuth scope requested during `logseq login`. Defaults to the built-in Logseq scope.
+- `:oauth-authorize-endpoint` - OAuth authorize endpoint URL, for self-hosted OIDC providers. Defaults to the built-in Logseq provider.
+- `:oauth-token-endpoint` - OAuth token endpoint URL, for self-hosted OIDC providers. Defaults to the built-in Logseq provider.
 - `:custom-queries` - Map of custom queries which are run with `query --name`. See [below for more](#custom-queries).
 
 CLI global flags take precedence over environment variables, which take precedence over the config file. Here is a mapping of these three:
@@ -75,6 +79,10 @@ CLI global flags take precedence over environment variables, which take preceden
 | :timeout-ms | $LOGSEQ_CLI_TIMEOUT_MS | --timeout-ms |
 | :login-timeout-ms | $LOGSEQ_CLI_LOGIN_TIMEOUT_MS | n/a |
 | :logout-timeout-ms | $LOGSEQ_CLI_LOGOUT_TIMEOUT_MS | n/a  |
+| :oauth-client-id | $LOGSEQ_CLI_OAUTH_CLIENT_ID | n/a |
+| :oauth-scope | $LOGSEQ_CLI_OAUTH_SCOPE | n/a |
+| :oauth-authorize-endpoint | $LOGSEQ_CLI_OAUTH_AUTHORIZE_ENDPOINT | n/a |
+| :oauth-token-endpoint | $LOGSEQ_CLI_OAUTH_TOKEN_ENDPOINT | n/a |
 
 Legacy notes:
 * Migration note: If you previously used `~/.logseq/cli-graphs` or `~/.logseq/cli.edn`, pass `--root-dir` and/or `--config` to continue using equivalent custom locations.
@@ -92,13 +100,14 @@ Custom queries are defined in `:custom-queries` of a config file. This config is
 
 Use `logseq login` to authenticate the current machine with Logseq cloud.
 
-- `logseq login` starts a temporary callback server at `http://localhost:8765/auth/callback`, opens a browser to the Logseq Cognito Hosted UI, exchanges the returned authorization code, and writes `~/logseq/auth.json`.
-- `logseq logout` removes `~/logseq/auth.json`, opens a browser to the Cognito Hosted UI logout endpoint, and completes the browser logout flow at `http://localhost:8765/logout-complete`.
+- `logseq login` starts a temporary callback server at `http://localhost:8765/auth/callback`, opens a browser to the OAuth provider's authorize endpoint (the Logseq hosted UI by default), exchanges the returned authorization code (Authorization Code + PKCE), and writes `~/logseq/auth.json`.
+- `logseq logout` removes `~/logseq/auth.json`, opens a browser to the provider's logout endpoint, and completes the browser logout flow at `http://localhost:8765/logout-complete`.
+- A self-hosted OIDC provider can be used instead of the default by setting `:oauth-client-id`, `:oauth-scope`, `:oauth-authorize-endpoint`, and `:oauth-token-endpoint` (or their `LOGSEQ_CLI_OAUTH_*` environment variables).
 - Sync commands still pass an in-memory runtime `:auth-token` to db-sync, but that token is now resolved from `auth.json` instead of `cli.edn`.
 
 Default auth file: `~/logseq/auth.json`
 
-Auth file contents include the persisted Cognito `id-token`, `access-token`, `refresh-token`, `expires-at`, `sub`, `email`, and `updated-at` values needed for headless refresh.
+Auth file contents include the persisted `id-token`, `access-token`, `refresh-token`, `expires-at`, `sub`, `email`, and `updated-at` values needed for headless refresh.
 
 Verbose logging:
 - `--verbose` enables structured debug logs to stderr for CLI option parsing and db-worker-node API calls.

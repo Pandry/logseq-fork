@@ -35,13 +35,14 @@
     (.decode (new js/TextDecoder "utf-8") arr)))
 
 (defn parse-jwt [jwt]
-  (some-> jwt
-          (string/split ".")
-          second
-          (#(base64/decodeString % true))
-          js/JSON.parse
-          (js->clj :keywordize-keys true)
-          (update :cognito:username decode-username)))
+  (when-let [claims (some-> jwt
+                            (string/split ".")
+                            second
+                            (#(base64/decodeString % true))
+                            js/JSON.parse
+                            (js->clj :keywordize-keys true))]
+    (cond-> claims
+      (:cognito:username claims) (update :cognito:username decode-username))))
 
 (defn- parse-jwt-safe
   [jwt]
@@ -76,10 +77,10 @@
    :email))
 
 (defn username []
-  (some->
-   (state/get-auth-id-token)
-   parse-jwt
-   :cognito:username))
+  (when-let [claims (some-> (state/get-auth-id-token) parse-jwt)]
+    (or (:cognito:username claims)
+        (:preferred_username claims)
+        (:email claims))))
 
 (defn user-uuid []
   (some->
@@ -127,35 +128,12 @@
                      (js/console.warn :persist-auth-file-failed error)
                      nil))))))
 
-(defn- clear-cognito-tokens!
-  "Clear tokens for cognito's localstorage, prefix is 'CognitoIdentityServiceProvider'"
-  []
-  (let [prefix "CognitoIdentityServiceProvider."]
-    (doseq [key (js/Object.keys js/localStorage)]
-      (when (string/starts-with? key prefix)
-        (js/localStorage.removeItem key)))))
-
-(defn auto-fill-refresh-token-from-cognito!
-  []
-  (let [prefix "CognitoIdentityServiceProvider."
-        refresh-token-key (some #(when (string/starts-with? % prefix)
-                                   (when (string/ends-with? % "refreshToken")
-                                     %))
-                                (js/Object.keys js/localStorage))]
-    (when refresh-token-key
-      (let [refresh-token (js/localStorage.getItem refresh-token-key)]
-        (when (and refresh-token (not= refresh-token "undefined"))
-          (state/set-auth-refresh-token refresh-token)
-          (js/localStorage.setItem "refresh-token" refresh-token)
-          (persist-auth-file!))))))
-
 (defn- clear-tokens
   ([]
    (state/set-auth-id-token nil)
    (state/set-auth-access-token nil)
    (state/set-auth-refresh-token nil)
    (set-token-to-localstorage! "" "" "")
-   (clear-cognito-tokens!)
    (persist-auth-file!))
   ([except-refresh-token?]
    (state/set-auth-id-token nil)
@@ -167,7 +145,7 @@
      (set-token-to-localstorage! "" "" ""))
    (persist-auth-file!)))
 
-(defn- set-tokens!
+(defn set-tokens!
   ([id-token access-token]
    (state/set-auth-id-token id-token)
    (state/set-auth-access-token access-token)
@@ -187,10 +165,11 @@
 (defn- <refresh-tokens
   "return refreshed id-token, access-token"
   [refresh-token]
-  (http/post (str "https://" config/OAUTH-DOMAIN "/oauth2/token")
-             {:form-params {:grant_type "refresh_token"
-                            :client_id config/COGNITO-CLIENT-ID
-                            :refresh_token refresh-token}}))
+  (let [{:keys [token-endpoint client-id]} (config/oauth-provider)]
+    (http/post token-endpoint
+               {:form-params {:grant_type "refresh_token"
+                              :client_id client-id
+                              :refresh_token refresh-token}})))
 
 (defn <refresh-id-token&access-token
   "Refresh id-token and access-token"
@@ -265,15 +244,6 @@
         (when (and (not restored-from-cache?) (user-uuid))
           (state/pub-event! [:user/fetch-info-and-graphs]))))))
 
-(defn login-callback
-  [session]
-  (set-tokens!
-   (:jwtToken (:idToken session))
-   (:jwtToken (:accessToken session))
-   (:token (:refreshToken session)))
-  (auto-fill-refresh-token-from-cognito!)
-  (state/pub-event! [:user/fetch-info-and-graphs]))
-
 (defn- clear-e2ee-password!
   []
   (when @state/*db-worker
@@ -313,7 +283,6 @@
   (clear-tokens)
   (.clear js/localStorage)
   (state/clear-user-info!)
-  (state/pub-event! [:user/logout])
   (reset! flows/*current-login-user :logout))
 
 (defn upgrade []

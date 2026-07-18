@@ -188,15 +188,16 @@
 
 (defn- sync-app-state-payload
   []
-  (cond-> (select-keys @state/state [:git/current-repo :config
-                                     :auth/id-token :auth/access-token :auth/refresh-token
-                                     :auth/oauth-token-url :auth/oauth-domain :auth/oauth-client-id
-                                     :user/info])
-    (seq config/OAUTH-DOMAIN)
-    (assoc :auth/oauth-domain config/OAUTH-DOMAIN)
+  (let [{:keys [token-endpoint client-id]} (config/oauth-provider)]
+    (cond-> (select-keys @state/state [:git/current-repo :config
+                                       :auth/id-token :auth/access-token :auth/refresh-token
+                                       :auth/oauth-token-url :auth/oauth-domain :auth/oauth-client-id
+                                       :user/info])
+      (seq token-endpoint)
+      (assoc :auth/oauth-token-url token-endpoint)
 
-    (seq config/COGNITO-CLIENT-ID)
-    (assoc :auth/oauth-client-id config/COGNITO-CLIENT-ID)))
+      (seq client-id)
+      (assoc :auth/oauth-client-id client-id))))
 
 (defn- <sync-auth-state-to-db-worker!
   []

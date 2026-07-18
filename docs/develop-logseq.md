@@ -170,4 +170,4 @@ Optional environment variables:
 
 Notes:
 - The Cognito values above match `ENABLE_DB_SYNC_LOCAL=true pnpm watch` default auth config.
-- For production builds, use the production Cognito pool values from `src/main/frontend/config.cljs`.
+- For production builds, use the production Cognito pool values from `deps/common/src/logseq/common/oauth_config.cljs` and `src/main/frontend/config.cljs`.

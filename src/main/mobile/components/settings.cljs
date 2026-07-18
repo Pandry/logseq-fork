@@ -3,8 +3,8 @@
   (:require [clojure.string :as string]
             [frontend.common.missionary :as c.m]
             [frontend.components.dnd :as dnd]
+            [frontend.auth.oidc :as oidc]
             [frontend.components.email :as email-component]
-            [frontend.components.user.login :as login]
             [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
             [frontend.dicts :as dicts]
@@ -35,12 +35,7 @@
        (shui/button
         {:variant :default
          :class "text-1xl flex flex-1 w-full my-8"
-         :on-click #(shui/popup-show!
-                     nil
-                     (fn []
-                       [:div.w-full.h-full
-                        (login/page-impl)])
-                     {:id :login})}
+         :on-click (fn [] (oidc/login!))}
         (t :ui/login))
        ;; Logged in: account cell
        [:div.mobile-setting-item
@@ -285,6 +280,14 @@
         (if-let [custom (config/get-custom-sync-server-url)]
           custom
           "Logseq Sync")]]
+
+      [:div.mobile-setting-item
+       {:on-click #(state/pub-event! [:go/login-provider-settings])}
+       [:span.text-base (t :settings.login-provider/title)]
+       [:span.text-sm.opacity-70
+        (if (config/custom-oauth-provider-configured?)
+          (t :settings.login-provider/custom-label)
+          (t :settings.login-provider/default-label))]]
 
       (when login?
         [:div.mobile-setting-item

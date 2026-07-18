@@ -141,7 +141,7 @@ Global flags are defined in `logseq.cli.command.core/global-spec`:
 | `--verbose` | `-v` | Enable structured debug logging to stderr. |
 | `--profile` | none | Print stage timing profile lines to stderr. |
 
-Configuration precedence is CLI options over environment variables over `cli.edn` over defaults. Environment variables currently recognized by `config.cljs` include `LOGSEQ_CLI_GRAPH`, `LOGSEQ_CLI_ROOT_DIR`, `LOGSEQ_CLI_TIMEOUT_MS`, `LOGSEQ_CLI_LOGIN_TIMEOUT_MS`, `LOGSEQ_CLI_LOGOUT_TIMEOUT_MS`, `LOGSEQ_CLI_OUTPUT`, and `LOGSEQ_CLI_CONFIG`.
+Configuration precedence is CLI options over environment variables over `cli.edn` over defaults. Environment variables currently recognized by `config.cljs` include `LOGSEQ_CLI_GRAPH`, `LOGSEQ_CLI_ROOT_DIR`, `LOGSEQ_CLI_TIMEOUT_MS`, `LOGSEQ_CLI_LOGIN_TIMEOUT_MS`, `LOGSEQ_CLI_LOGOUT_TIMEOUT_MS`, `LOGSEQ_CLI_OUTPUT`, `LOGSEQ_CLI_CONFIG`, `LOGSEQ_CLI_OAUTH_CLIENT_ID`, `LOGSEQ_CLI_OAUTH_SCOPE`, `LOGSEQ_CLI_OAUTH_AUTHORIZE_ENDPOINT`, and `LOGSEQ_CLI_OAUTH_TOKEN_ENDPOINT`.
 
 Supported structured output modes are `json` and `edn`. `human` is the default when no output mode is resolved.
 
@@ -172,15 +172,16 @@ The current `cli.edn` keys include:
 - `:login-timeout-ms` and `:logout-timeout-ms` - browser callback timeouts.
 - `:list-title-max-display-width` - human table title truncation width; default `40`.
 - `:ws-url` and `:http-base` - sync runtime endpoints, also managed with `sync config`.
+- `:oauth-client-id`, `:oauth-scope`, `:oauth-authorize-endpoint`, and `:oauth-token-endpoint` - optional OAuth provider overrides for `login`/`logout`; default to the built-in Logseq provider.
 - `:custom-queries` - named query definitions consumed by `query --name` and listed by `query list`.
 
 Graph directories live under `<root-dir>/graphs` and use the current graph-directory encoding helpers. User-visible graph names are stripped of internal DB prefixes in formatted graph output. `graph list` also detects legacy graph directories and can print warnings or rename suggestions for directories whose old names can be decoded.
 
-`auth.cljs` uses browser-based Cognito login/logout:
+`auth.cljs` uses browser-based OAuth2 (Authorization Code + PKCE) login/logout against the built-in Logseq provider by default, or a custom provider via the `:oauth-*` config keys:
 
 - `login` starts a temporary callback server at `http://localhost:8765/auth/callback`, opens a browser, exchanges the authorization code, and writes `~/logseq/auth.json`.
 - `logout` removes the auth file, opens the hosted logout endpoint, and waits for `http://localhost:8765/logout-complete`.
-- The auth file contains Cognito token state such as `id-token`, `access-token`, `refresh-token`, `expires-at`, `sub`, `email`, and `updated-at`; formatted login output redacts tokens.
+- The auth file contains token state such as `id-token`, `access-token`, `refresh-token`, `expires-at`, `sub`, `email`, and `updated-at`; formatted login output redacts tokens.
 
 There is an internal `:auth-path` option in auth helpers for tests/config maps, but there is no current public `--auth-path` global flag.
 

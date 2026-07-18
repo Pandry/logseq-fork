@@ -12,7 +12,7 @@
             [logseq.cli.output-mode :as output-mode]
             [logseq.cli.server :as cli-server]
             [logseq.cli.transport :as transport]
-            [logseq.common.cognito-config :as cognito-config]
+            [logseq.common.oauth-config :as oauth-config]
             [logseq.common.graph-dir :as graph-dir]
             [promesa.core :as p]))
 
@@ -503,9 +503,9 @@
 (defn- worker-auth-state
   [config]
   (let [oauth-domain (or (:oauth-domain config)
-                         cognito-config/OAUTH-DOMAIN)
+                         oauth-config/OAUTH-DOMAIN)
         oauth-client-id (or (:oauth-client-id config)
-                            cognito-config/CLI-COGNITO-CLIENT-ID)
+                            oauth-config/CLI-CLIENT-ID)
         oauth-token-url (or (:oauth-token-url config)
                             (when (seq oauth-domain)
                               (str "https://" oauth-domain "/oauth2/token")))

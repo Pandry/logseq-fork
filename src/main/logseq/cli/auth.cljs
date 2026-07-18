@@ -2,7 +2,7 @@
   "CLI auth helpers for persisted login state."
   (:require [clojure.string :as string]
             [logseq.cli.transport :as transport]
-            [logseq.common.cognito-config :as cognito-config]
+            [logseq.common.oauth-config :as oauth-config]
             [promesa.core :as p]
             ["child_process" :as child-process]
             ["crypto" :as crypto]
@@ -16,7 +16,7 @@
 (def ^:private redirect-path "/auth/callback")
 (def ^:private logout-complete-path "/logout-complete")
 (def ^:private callback-host "localhost")
-(def ^:private callback-port 8765)
+(def ^:private default-callback-port 8765)
 (def ^:private auth-provider "cognito")
 (def ^:private default-scope "email openid phone")
 (def ^:private token-endpoint-path "/oauth2/token")
@@ -49,39 +49,46 @@
   (js->clj (js/JSON.parse text) :keywordize-keys true))
 
 (defn- oauth-client-id
-  []
-  cognito-config/CLI-COGNITO-CLIENT-ID)
+  [opts]
+  (or (:oauth-client-id opts) oauth-config/CLI-CLIENT-ID))
 
 (defn- oauth-scope
-  []
-  (or cognito-config/OAUTH-SCOPE
+  [opts]
+  (or (:oauth-scope opts)
+      oauth-config/OAUTH-SCOPE
       default-scope))
 
 (defn- oauth-domain
   []
-  cognito-config/OAUTH-DOMAIN)
+  oauth-config/OAUTH-DOMAIN)
 
 (defn- logout-complete-uri
-  []
-  (str "http://" callback-host ":" callback-port logout-complete-path))
+  [opts]
+  (str "http://" callback-host ":" (or (:callback-port opts) default-callback-port) logout-complete-path))
 
 (defn- token-endpoint
-  []
-  (str "https://" (oauth-domain) token-endpoint-path))
+  "Resolves to opts' :oauth-token-endpoint when set (e.g. a self-hosted
+   Dex/OIDC provider's /token endpoint), otherwise the real Cognito hosted UI."
+  [opts]
+  (or (:oauth-token-endpoint opts)
+      (str "https://" (oauth-domain) token-endpoint-path)))
 
 (defn- authorize-endpoint
-  []
-  (str "https://" (oauth-domain) authorize-endpoint-path))
+  "Resolves to opts' :oauth-authorize-endpoint when set (e.g. a self-hosted
+   Dex/OIDC provider's /auth endpoint), otherwise the real Cognito hosted UI."
+  [opts]
+  (or (:oauth-authorize-endpoint opts)
+      (str "https://" (oauth-domain) authorize-endpoint-path)))
 
 (defn- logout-endpoint
   []
   (str "https://" (oauth-domain) logout-endpoint-path))
 
 (defn- build-logout-url
-  []
+  [opts]
   (let [params (doto (js/URLSearchParams.)
-                 (.set "client_id" (oauth-client-id))
-                 (.set "logout_uri" (logout-complete-uri)))]
+                 (.set "client_id" (oauth-client-id opts))
+                 (.set "logout_uri" (logout-complete-uri opts)))]
     (str (logout-endpoint) "?" (.toString params))))
 
 (defn- parse-jwt
@@ -142,7 +149,7 @@
   [opts]
   (let [path (auth-path opts)
         existed? (fs/existsSync path)
-        logout-url (build-logout-url)]
+        logout-url (build-logout-url opts)]
     (delete-auth-file! opts)
     (p/let [callback-server (start-logout-complete-server! opts)]
       (-> (p/let [open-result (open-browser! logout-url)
@@ -175,16 +182,16 @@
       (.digest "base64url")))
 
 (defn build-authorize-url
-  [{:keys [redirect-uri state pkce-challenge]}]
+  [opts {:keys [redirect-uri state pkce-challenge]}]
   (let [params (doto (js/URLSearchParams.)
                  (.set "response_type" "code")
-                 (.set "client_id" (oauth-client-id))
-                 (.set "scope" (oauth-scope))
+                 (.set "client_id" (oauth-client-id opts))
+                 (.set "scope" (oauth-scope opts))
                  (.set "redirect_uri" redirect-uri)
                  (.set "state" state)
                  (.set "code_challenge" pkce-challenge)
                  (.set "code_challenge_method" "S256"))]
-    (str (authorize-endpoint) "?" (.toString params))))
+    (str (authorize-endpoint opts) "?" (.toString params))))
 
 (defn- stop-server!
   [server]
@@ -195,10 +202,11 @@
     (p/resolved true)))
 
 (defn start-login-callback-server!
-  [{:keys [state login-timeout-ms]}]
+  [{:keys [state login-timeout-ms callback-port]}]
   (p/create
    (fn [resolve reject]
-     (let [callback-handlers (atom nil)
+     (let [callback-port (or callback-port default-callback-port)
+           callback-handlers (atom nil)
            settled? (atom false)
            callback-promise (p/create (fn [resolve' reject']
                                         (reset! callback-handlers {:resolve resolve'
@@ -274,10 +282,11 @@
                                        (stop-server! server))}))))))))
 
 (defn start-logout-complete-server!
-  [{:keys [logout-timeout-ms]}]
+  [{:keys [logout-timeout-ms callback-port]}]
   (p/create
    (fn [resolve reject]
-     (let [settled? (atom false)
+     (let [callback-port (or callback-port default-callback-port)
+           settled? (atom false)
            callback-handlers (atom nil)
            callback-promise (p/create (fn [resolve' reject']
                                         (reset! callback-handlers {:resolve resolve'
@@ -310,7 +319,7 @@
                                                error))))
        (.listen server callback-port callback-host
                 (fn []
-                  (resolve {:logout-uri (logout-complete-uri)
+                  (resolve {:logout-uri (logout-complete-uri {:callback-port callback-port})
                             :wait! (fn []
                                      (-> callback-promise
                                          (p/finally (fn []
@@ -366,14 +375,14 @@
                               e)))))))))
 
 (defn- oauth-token-request!
-  [params]
+  [opts params]
   (let [search-params (js/URLSearchParams.)]
-    (.set search-params "client_id" (oauth-client-id))
+    (.set search-params "client_id" (oauth-client-id opts))
     (doseq [[k v] params]
       (.set search-params k (str v)))
     (let [body (.toString search-params)]
       (-> (transport/request {:method "POST"
-                              :url (token-endpoint)
+                              :url (token-endpoint opts)
                               :headers {"Content-Type" "application/x-www-form-urlencoded"
                                         "Accept" "application/json"}
                               :body body
@@ -400,11 +409,11 @@
      :updated-at (js/Date.now)}))
 
 (defn exchange-code-for-auth!
-  [_opts {:keys [code redirect-uri code-verifier]}]
-  (-> (oauth-token-request! {"grant_type" "authorization_code"
-                             "code" code
-                             "redirect_uri" redirect-uri
-                             "code_verifier" code-verifier})
+  [opts {:keys [code redirect-uri code-verifier]}]
+  (-> (oauth-token-request! opts {"grant_type" "authorization_code"
+                                  "code" code
+                                  "redirect_uri" redirect-uri
+                                  "code_verifier" code-verifier})
       (p/then (fn [token-body]
                 (token-body->auth-data token-body nil)))
       (p/catch (fn [error]
@@ -419,8 +428,8 @@
   [opts auth-data]
   (let [refresh-token (:refresh-token auth-data)]
     (if (seq refresh-token)
-      (-> (oauth-token-request! {"grant_type" "refresh_token"
-                                 "refresh_token" refresh-token})
+      (-> (oauth-token-request! opts {"grant_type" "refresh_token"
+                                      "refresh_token" refresh-token})
           (p/then (fn [token-body]
                     (token-body->auth-data token-body auth-data)))
           (p/catch (fn [error]
@@ -448,7 +457,15 @@
                             :hint "Run `logseq login` first."
                             :auth-path (auth-path opts)})))))
 
-(defn login!
+(defn run-oauth-login-flow!
+  "Runs the browser-based OAuth2 Authorization Code + PKCE flow and resolves
+   with the resulting auth-data map ({:id-token :access-token :refresh-token
+   :sub :email :expires-at ...}) -- without touching the CLI's auth.json
+   file. Shared between the CLI's `login!` (below, which does persist to
+   auth.json) and Electron's desktop login (which persists via the app's own
+   token storage instead). Pass a distinct :callback-port in opts if this
+   might run concurrently with a `logseq login` CLI invocation on the same
+   machine."
   [opts]
   (let [state (or (:state opts) (random-base64url 24))
         code-verifier (or (:code-verifier opts) (random-base64url 48))
@@ -456,21 +473,28 @@
                            :pkce-challenge (code-challenge code-verifier)}]
     (p/let [callback-server (start-login-callback-server! (merge opts {:state state}))
             redirect-uri (:redirect-uri callback-server)
-            authorize-url (build-authorize-url (assoc authorize-payload :redirect-uri redirect-uri))]
+            authorize-url (build-authorize-url opts (assoc authorize-payload :redirect-uri redirect-uri))]
       (-> (p/let [open-result (open-browser! authorize-url)
                   callback-result ((:wait! callback-server))
                   auth-data (exchange-code-for-auth! opts {:code (:code callback-result)
                                                            :redirect-uri redirect-uri
-                                                           :code-verifier code-verifier})
-                  _ (write-auth-file! opts auth-data)]
-            {:auth-path (auth-path opts)
-             :authorize-url authorize-url
-             :opened? (:opened? open-result)
-             :email (:email auth-data)
-             :sub (:sub auth-data)
-             :updated-at (:updated-at auth-data)})
+                                                           :code-verifier code-verifier})]
+            (assoc auth-data
+                   :authorize-url authorize-url
+                   :opened? (:opened? open-result)))
           (p/finally (fn []
                        ((:stop! callback-server))))))))
+
+(defn login!
+  [opts]
+  (p/let [auth-data (run-oauth-login-flow! opts)
+          _ (write-auth-file! opts auth-data)]
+    {:auth-path (auth-path opts)
+     :authorize-url (:authorize-url auth-data)
+     :opened? (:opened? auth-data)
+     :email (:email auth-data)
+     :sub (:sub auth-data)
+     :updated-at (:updated-at auth-data)}))
 
 (defn resolve-auth!
   [opts]

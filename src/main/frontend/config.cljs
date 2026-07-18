@@ -5,7 +5,7 @@
             [frontend.state :as state]
             [frontend.util :as util]
             [goog.crypt.Md5]
-            [logseq.common.cognito-config :as cognito-config]
+            [logseq.common.oauth-config :as oauth-config]
             [logseq.common.config :as common-config]
             [logseq.common.graph-dir :as common-graph-dir]
             [logseq.common.path :as path]
@@ -22,14 +22,13 @@
 ;; when it launches (when pro plan launches) it should be removed
 (def ENABLE-SETTINGS-ACCOUNT-TAB false)
 
-(def COGNITO-CLIENT-ID cognito-config/COGNITO-CLIENT-ID)
-(def OAUTH-DOMAIN cognito-config/OAUTH-DOMAIN)
+(def OAUTH-CLIENT-ID oauth-config/CLIENT-ID)
+(def OAUTH-DOMAIN oauth-config/OAUTH-DOMAIN)
 
 (def API-DOMAIN "api.logseq.com")
+;; Only used by the Cognito-specific password login helper for e2e tests in
+;; frontend.handler.user; not part of the regular login flow.
 (def COGNITO-IDP "https://cognito-idp.us-east-1.amazonaws.com/")
-(def REGION "us-east-1")
-(def USER-POOL-ID "us-east-1_dtagLnju8")
-(def IDENTITY-POOL-ID "us-east-1:d6d3b034-1631-402b-b838-b44513e93ee0")
 (def default-publish-api-base "https://logseq.io")
 
 ;; Enable for local development
@@ -134,6 +133,85 @@
   (if-let [custom (get-custom-publish-server-url)]
     (custom-url->publish-api-base custom)
     default-publish-api-base))
+
+;; Custom OAuth/OIDC login provider
+;; ================================
+;; A standard OAuth2 Authorization Code + PKCE client configuration. When
+;; fully configured it replaces the built-in provider (Logseq's Cognito
+;; instance) on the login screen. Endpoints are either resolved once from the
+;; issuer's /.well-known/openid-configuration when the settings are saved
+;; (see frontend.handler.auth.oidc), or entered manually for providers
+;; without discovery support. Changing or clearing these settings logs the
+;; user out, since existing tokens belong to the previous provider.
+
+(defn- ls-get [k]
+  (when-not util/node-test?
+    (let [v (.getItem js/localStorage k)]
+      (when (and (string? v) (not (string/blank? v)))
+        v))))
+
+(defn- ls-set! [k v]
+  (when-not util/node-test?
+    (if (or (nil? v) (string/blank? v))
+      (.removeItem js/localStorage k)
+      (.setItem js/localStorage k (string/trim v)))))
+
+(def default-custom-oauth-scope "openid email profile offline_access")
+
+(defn get-custom-oauth-issuer [] (ls-get "oauth-login-issuer"))
+(defn set-custom-oauth-issuer! [v] (ls-set! "oauth-login-issuer" v))
+
+(defn get-custom-oauth-client-id [] (ls-get "oauth-login-client-id"))
+(defn set-custom-oauth-client-id! [v] (ls-set! "oauth-login-client-id" v))
+
+(defn get-custom-oauth-scope [] (ls-get "oauth-login-scope"))
+(defn set-custom-oauth-scope! [v] (ls-set! "oauth-login-scope" v))
+
+;; The endpoint values below hold either discovery-resolved endpoints
+;; (persisted when the settings are saved) or manual user overrides.
+(defn get-custom-oauth-authorize-endpoint [] (ls-get "oauth-login-authorize-endpoint"))
+(defn set-custom-oauth-authorize-endpoint! [v] (ls-set! "oauth-login-authorize-endpoint" v))
+
+(defn get-custom-oauth-token-endpoint [] (ls-get "oauth-login-token-endpoint"))
+(defn set-custom-oauth-token-endpoint! [v] (ls-set! "oauth-login-token-endpoint" v))
+
+(defn get-custom-oauth-logout-endpoint [] (ls-get "oauth-login-logout-endpoint"))
+(defn set-custom-oauth-logout-endpoint! [v] (ls-set! "oauth-login-logout-endpoint" v))
+
+(defn valid-oauth-url?
+  "Return true when `url` looks like a valid HTTP(S) URL."
+  [url]
+  (and (string? url)
+       (re-find #"^https?://" url)))
+
+(defn custom-oauth-provider-configured?
+  "True when a custom provider is usable: a client id plus resolved (or
+   manually entered) authorize and token endpoints."
+  []
+  (boolean (and (seq (get-custom-oauth-client-id))
+                (seq (get-custom-oauth-authorize-endpoint))
+                (seq (get-custom-oauth-token-endpoint)))))
+
+(defn clear-custom-oauth-provider! []
+  (doseq [k ["oauth-login-issuer" "oauth-login-client-id" "oauth-login-scope"
+             "oauth-login-authorize-endpoint" "oauth-login-token-endpoint"
+             "oauth-login-logout-endpoint"]]
+    (ls-set! k nil)))
+
+(defn oauth-provider
+  "Effective OAuth provider map ({:issuer :client-id :scope
+   :authorize-endpoint :token-endpoint :logout-endpoint}): the user-configured
+   custom provider when fully configured, otherwise the built-in default."
+  []
+  (if (custom-oauth-provider-configured?)
+    {:custom? true
+     :issuer (get-custom-oauth-issuer)
+     :client-id (get-custom-oauth-client-id)
+     :scope (or (get-custom-oauth-scope) default-custom-oauth-scope)
+     :authorize-endpoint (get-custom-oauth-authorize-endpoint)
+     :token-endpoint (get-custom-oauth-token-endpoint)
+     :logout-endpoint (get-custom-oauth-logout-endpoint)}
+    oauth-config/default-provider))
 
 ;; Feature flags
 ;; =============
