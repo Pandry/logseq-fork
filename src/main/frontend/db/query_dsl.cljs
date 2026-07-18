@@ -2,7 +2,6 @@
   "Handles executing dsl queries a.k.a. simple queries"
   (:require [cljs-time.coerce :as tc]
             [cljs-time.core :as t]
-            [cljs.reader :as reader]
             [clojure.set :as set]
             [clojure.string :as string]
             [clojure.walk :as walk]
@@ -644,9 +643,12 @@ Some bindings in this fn:
              (not (string/blank? s)))
     (binding [*current-db* db]
       (let [s (if (= \# (first s)) (page-ref/->page-ref (subs s 1)) s)
+            ;; Reading user input safely: a query the edn reader rejects (e.g.
+            ;; a `::keyword` typo in `(between ...)`) is an invalid query (nil
+            ;; form), not an exception that crashes every component reading it.
             form (some->> s
                           (pre-transform)
-                          (reader/read-string custom-readers))
+                          (common-util/safe-read-string custom-readers))
             sort-by (atom nil)
             blocks? (atom nil)
             sample (atom nil)
