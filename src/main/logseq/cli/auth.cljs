@@ -488,7 +488,9 @@
 (defn login!
   [opts]
   (p/let [auth-data (run-oauth-login-flow! opts)
-          _ (write-auth-file! opts auth-data)]
+          ;; :authorize-url/:opened? are flow metadata for the caller's
+          ;; result, not credentials -- keep them out of auth.json.
+          _ (write-auth-file! opts (dissoc auth-data :authorize-url :opened?))]
     {:auth-path (auth-path opts)
      :authorize-url (:authorize-url auth-data)
      :opened? (:opened? auth-data)
