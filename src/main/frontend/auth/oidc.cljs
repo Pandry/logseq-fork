@@ -1,8 +1,9 @@
 (ns frontend.auth.oidc
   "Generic OAuth2/OIDC login (Authorization Code + PKCE) against the
-   effective provider from `frontend.config/oauth-provider` -- the built-in
-   Logseq provider by default, or a user-configured custom provider (see the
-   custom sign-in provider settings). Replaces the former Cognito/Amplify
+   effective provider from `frontend.handler.sync-profile/oauth-provider` --
+   the built-in Logseq provider by default, a user-configured global custom
+   provider (see the custom sign-in provider settings), or the current
+   graph's sync-profile override. Replaces the former Cognito/Amplify
    specific login.
 
    Per platform:
@@ -25,6 +26,7 @@
             [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
             [frontend.handler.notification :as notification]
+            [frontend.handler.sync-profile :as sync-profile]
             [frontend.handler.user :as user]
             [frontend.mobile.util :as mobile-util]
             [frontend.state :as state]
@@ -141,7 +143,10 @@
                          :body body}))))))
 
 (defn- finish-login!
-  [{:keys [id_token access_token refresh_token]}]
+  "Record which provider these tokens belong to (so `user/set-tokens!`
+   write-through caches them under the right session key), then store them."
+  [provider {:keys [id_token access_token refresh_token]}]
+  (sync-profile/set-active-session-key! (sync-profile/session-key provider))
   (user/set-tokens! id_token access_token refresh_token)
   (state/pub-event! [:user/fetch-info-and-graphs])
   (notification/show! (t :account/sign-in-success) :success))
@@ -177,11 +182,15 @@
   "Start a web login: persist the attempt in sessionStorage (it has to
    survive the full-page redirect) and navigate to the authorize endpoint."
   []
-  (let [provider (config/oauth-provider)]
+  (let [provider (sync-profile/oauth-provider)]
     (-> (p/let [{:keys [state code-verifier code-challenge]} (<new-login-attempt)]
+          ;; Stash the resolved provider too: the current graph's sync profile
+          ;; decides the provider, and the exchange after the full-page
+          ;; redirect must use the same one.
           (set-web-pending! {:state state
                              :code-verifier code-verifier
-                             :redirect-uri (web-redirect-uri)})
+                             :redirect-uri (web-redirect-uri)
+                             :provider provider})
           (set! js/location.href
                 (authorize-url provider {:redirect-uri (web-redirect-uri)
                                          :state state
@@ -214,12 +223,13 @@
             (notification/show! (t :account/sign-in-session-error) :error)
 
             :else
-            (-> (p/let [body (<exchange-code! (config/oauth-provider)
-                                              {:code code
-                                               :redirect-uri (:redirect-uri pending)
-                                               :code-verifier (:code-verifier pending)})]
-                  (finish-login! body))
-                (p/catch show-login-error!))))))))
+            (let [provider (or (:provider pending) (sync-profile/oauth-provider))]
+              (-> (p/let [body (<exchange-code! provider
+                                                {:code code
+                                                 :redirect-uri (:redirect-uri pending)
+                                                 :code-verifier (:code-verifier pending)})]
+                    (finish-login! provider body))
+                  (p/catch show-login-error!)))))))))
 
 ;; Desktop
 ;; -------
@@ -228,15 +238,15 @@
   "Delegate to the Electron main process, which runs the loopback-server
    browser flow shared with the CLI."
   []
-  (let [{:keys [client-id authorize-endpoint token-endpoint scope]} (config/oauth-provider)]
+  (let [{:keys [client-id authorize-endpoint token-endpoint scope] :as provider} (sync-profile/oauth-provider)]
     (-> (ipc/ipc "oauthLogin" {:client-id client-id
                                :authorize-endpoint authorize-endpoint
                                :token-endpoint token-endpoint
                                :scope scope})
         (p/then (fn [{:keys [id-token access-token refresh-token]}]
-                  (finish-login! {:id_token id-token
-                                  :access_token access-token
-                                  :refresh_token refresh-token})))
+                  (finish-login! provider {:id_token id-token
+                                           :access_token access-token
+                                           :refresh_token refresh-token})))
         (p/catch show-login-error!))))
 
 ;; Mobile
@@ -252,9 +262,9 @@
 
 (defn- login-mobile!
   []
-  (let [provider (config/oauth-provider)]
+  (let [provider (sync-profile/oauth-provider)]
     (-> (p/let [{:keys [state code-verifier code-challenge]} (<new-login-attempt)]
-          (reset! *pending {:state state :code-verifier code-verifier})
+          (reset! *pending {:state state :code-verifier code-verifier :provider provider})
           (.open Browser #js {:url (authorize-url provider {:redirect-uri mobile-redirect-uri
                                                             :state state
                                                             :code-challenge code-challenge})}))
@@ -269,12 +279,13 @@
     (reset! *pending nil)
     (if-not (and code state pending (= state (:state pending)))
       (notification/show! (t :account/sign-in-session-error) :error)
-      (-> (p/let [body (<exchange-code! (config/oauth-provider)
-                                        {:code code
-                                         :redirect-uri mobile-redirect-uri
-                                         :code-verifier (:code-verifier pending)})]
-            (finish-login! body))
-          (p/catch show-login-error!)))))
+      (let [provider (or (:provider pending) (sync-profile/oauth-provider))]
+        (-> (p/let [body (<exchange-code! provider
+                                          {:code code
+                                           :redirect-uri mobile-redirect-uri
+                                           :code-verifier (:code-verifier pending)})]
+              (finish-login! provider body))
+            (p/catch show-login-error!))))))
 
 ;; Entry point
 ;; -----------

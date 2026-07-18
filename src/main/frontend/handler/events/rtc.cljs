@@ -3,10 +3,10 @@
   (:require [frontend.common.crypt :as crypt]
             [frontend.common.missionary :as c.m]
             [frontend.components.e2ee :as e2ee]
-            [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
             [frontend.handler.events :as events]
             [frontend.handler.notification :as notification]
+            [frontend.handler.sync-profile :as sync-profile]
             [frontend.state :as state]
             [lambdaisland.glogi :as log]
             [logseq.shui.ui :as shui]
@@ -69,17 +69,7 @@
   (let [state-flow
         (->> (m/watch state/state)
              (m/eduction
-              (map (fn [app-state]
-                     (let [{:keys [token-endpoint client-id]} (config/oauth-provider)]
-                       (cond-> (select-keys app-state [:git/current-repo :config
-                                                       :auth/id-token :auth/access-token :auth/refresh-token
-                                                       :auth/oauth-token-url :auth/oauth-domain :auth/oauth-client-id
-                                                       :user/info])
-                         (seq token-endpoint)
-                         (assoc :auth/oauth-token-url token-endpoint)
-
-                         (seq client-id)
-                         (assoc :auth/oauth-client-id client-id)))))
+              (map sync-profile/worker-app-state-payload)
               (dedupe)))
         <init-sync-done? (p/deferred)
         task (m/reduce

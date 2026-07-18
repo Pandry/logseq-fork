@@ -113,11 +113,15 @@
                          (is (= {:graph-id "graph-1"
                                  :graph-e2ee? false}
                                 result))
+                         (let [ops (mapv first @worker-calls)]
+                           (is (< (.indexOf ops :thread-api/set-db-sync-config)
+                                  (.indexOf ops :thread-api/db-sync-create-remote-graph))))
                          (is (= [[:thread-api/db-sync-create-remote-graph
                                   "logseq_db_demo"
                                   false
                                   true]]
-                                @worker-calls))
+                                (filterv #(= :thread-api/db-sync-create-remote-graph (first %))
+                                         @worker-calls)))
                          (done)))
                (p/catch (fn [e]
                           (is false (str e))
@@ -138,11 +142,15 @@
                          (is (= {:graph-id "graph-2"
                                  :graph-e2ee? true}
                                 result))
+                         (let [ops (mapv first @worker-calls)]
+                           (is (< (.indexOf ops :thread-api/set-db-sync-config)
+                                  (.indexOf ops :thread-api/db-sync-create-remote-graph))))
                          (is (= [[:thread-api/db-sync-create-remote-graph
                                   "logseq_db_demo"
                                   true
                                   true]]
-                                @worker-calls))
+                                (filterv #(= :thread-api/db-sync-create-remote-graph (first %))
+                                         @worker-calls)))
                          (done)))
                (p/catch (fn [e]
                           (is false (str e))
@@ -174,13 +182,14 @@
                                                      (p/resolved :ok))]
                  (db-sync/<rtc-upload-graph! "logseq_db_demo" false))
                (p/then (fn [_]
-                         (is (= [:thread-api/sync-app-state
-                                  :thread-api/db-sync-upload-graph]
+                         (is (= [:thread-api/set-db-sync-config
+                                 :thread-api/sync-app-state
+                                 :thread-api/db-sync-upload-graph]
                                 (mapv first @upload-calls)))
                          (is (= "refresh-token-1"
-                                (:auth/refresh-token (second (first @upload-calls)))))
+                                (:auth/refresh-token (second (second @upload-calls)))))
                          (is (= [:thread-api/db-sync-upload-graph "logseq_db_demo"]
-                                (second @upload-calls)))
+                                (nth @upload-calls 2)))
                          (is (= 1 @refresh-calls))
                          (is (= ["logseq_db_demo"] @start-calls))
                          (done)))
@@ -378,7 +387,10 @@
                                                          (p/resolved :ok))]
                  (db-sync/<rtc-start! "demo-graph"))
                (p/then (fn [_]
-                         (is (= :thread-api/sync-app-state (ffirst @calls)))
+                         (is (= [:thread-api/set-db-sync-config
+                                 :thread-api/sync-app-state
+                                 :thread-api/db-sync-start]
+                                (mapv first @calls)))
                          (is (= (cond-> {:git/current-repo "demo-graph"
                                           :config {:a 1}
                                           :auth/id-token "id-token"
@@ -390,9 +402,9 @@
 
                                    (seq (:client-id (config/oauth-provider)))
                                    (assoc :auth/oauth-client-id (:client-id (config/oauth-provider))))
-                                (second (first @calls))))
+                                (second (second @calls))))
                          (is (= [:thread-api/db-sync-start "demo-graph"]
-                                (second @calls)))
+                                (nth @calls 2)))
                          (done)))
                (p/catch (fn [error]
                           (is false (str error))
@@ -550,8 +562,10 @@
                                state/pub-event! (fn [& _] nil)]
                  (db-sync/<rtc-download-graph! "demo-graph" "graph-1" false))
                (p/then (fn [_]
-                         (is (= 1 (count @worker-calls)))
-                         (let [[op graph graph-uuid graph-e2ee?] (first @worker-calls)]
+                         (is (= 2 (count @worker-calls)))
+                         (is (= :thread-api/set-db-sync-config
+                                (ffirst @worker-calls)))
+                         (let [[op graph graph-uuid graph-e2ee?] (second @worker-calls)]
                            (is (= :thread-api/db-sync-download-graph-by-id op))
                            (is (string/ends-with? graph "demo-graph"))
                            (is (= "graph-1" graph-uuid))
@@ -625,9 +639,9 @@
                (p/then (fn [_]
                          (is (= "logseq_db_db1" @runtime-bound-repo))
                          (is (= :thread-api/sync-app-state
-                                (ffirst @invoke-calls)))
-                         (is (= :thread-api/db-sync-download-graph-by-id
                                 (first (second @invoke-calls))))
+                         (is (= :thread-api/db-sync-download-graph-by-id
+                                (first (nth @invoke-calls 2))))
                          (done)))
                (p/catch (fn [error]
                           (is false (str error))
@@ -650,12 +664,13 @@
                                state/set-state! (fn [& _] nil)]
                  (db-sync/<rtc-download-graph! "db1" "graph-1" false))
                (p/then (fn [_]
-                         (is (= [:thread-api/sync-app-state
+                         (is (= [:thread-api/set-db-sync-config
+                                 :thread-api/sync-app-state
                                  :thread-api/db-sync-download-graph-by-id
                                  :thread-api/db-sync-download-missing-assets]
                                 (mapv first @worker-calls)))
                          (is (= ["logseq_db_db1" "graph-1"]
-                                (rest (nth @worker-calls 2))))
+                                (rest (nth @worker-calls 3))))
                          (done)))
                (p/catch (fn [error]
                           (is false (str error))
@@ -682,7 +697,7 @@
                (p/then (fn [_]
                          (is (empty? @runtime-rebind-calls))
                          (is (= :thread-api/db-sync-download-graph-by-id
-                                (ffirst @worker-calls)))
+                                (first (second @worker-calls))))
                          (done)))
                (p/catch (fn [error]
                           (is false (str error))
@@ -706,9 +721,9 @@
                  (db-sync/<rtc-download-graph! "db1" "graph-1" true))
                (p/then (fn [_]
                          (is (= :thread-api/sync-app-state
-                                (ffirst @worker-calls)))
-                         (is (= :thread-api/db-sync-download-graph-by-id
                                 (first (second @worker-calls))))
+                         (is (= :thread-api/db-sync-download-graph-by-id
+                                (first (nth @worker-calls 2))))
                          (done)))
                (p/catch (fn [error]
                           (is false (str error))

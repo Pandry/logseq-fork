@@ -6,6 +6,7 @@
             [frontend.db :as db]
             [frontend.handler.notification :as notification]
             [frontend.handler.repo :as repo-handler]
+            [frontend.handler.sync-profile :as sync-profile]
             [frontend.handler.user :as user-handler]
             [frontend.persist-db :as persist-db]
             [frontend.state :as state]
@@ -29,8 +30,8 @@
       base)))
 
 (defn http-base []
-  (or (config/db-sync-http-base)
-      (ws->http-base (config/db-sync-ws-url))))
+  (or (sync-profile/db-sync-http-base)
+      (ws->http-base (sync-profile/db-sync-ws-url))))
 
 (defn- auth-headers []
   (when-let [token (state/get-auth-id-token)]
@@ -188,16 +189,7 @@
 
 (defn- sync-app-state-payload
   []
-  (let [{:keys [token-endpoint client-id]} (config/oauth-provider)]
-    (cond-> (select-keys @state/state [:git/current-repo :config
-                                       :auth/id-token :auth/access-token :auth/refresh-token
-                                       :auth/oauth-token-url :auth/oauth-domain :auth/oauth-client-id
-                                       :user/info])
-      (seq token-endpoint)
-      (assoc :auth/oauth-token-url token-endpoint)
-
-      (seq client-id)
-      (assoc :auth/oauth-client-id client-id))))
+  (sync-profile/worker-app-state-payload @state/state))
 
 (defn- <sync-auth-state-to-db-worker!
   []
@@ -208,10 +200,14 @@
 (defn <rtc-start!
   [repo & {:keys [_stop-before-start?] :as _opts}]
   (p/let [_ (<wait-for-db-worker-ready!)]
+    ;; Safety net: make sure the active auth session and the worker's sync
+    ;; config match this graph's sync profile before starting.
+    (user-handler/activate-session-for-repo! repo)
     (if (should-start-rtc? repo)
       (do
         (log/info :db-sync/start {:repo repo})
-        (p/let [_ (<sync-auth-state-to-db-worker!)]
+        (p/let [_ (sync-profile/push-db-sync-config-to-worker! repo)
+                _ (<sync-auth-state-to-db-worker!)]
           (state/<invoke-db-worker :thread-api/db-sync-start repo)))
       (do
         (log/info :db-sync/skip-start {:repo repo :reason :graph-not-in-remote-list
@@ -266,8 +262,9 @@
   ([repo graph-e2ee?]
    (<rtc-create-graph! repo graph-e2ee? true))
   ([repo graph-e2ee? graph-ready-for-use?]
-   (state/<invoke-db-worker :thread-api/db-sync-create-remote-graph
-                            repo graph-e2ee? graph-ready-for-use?)))
+   (p/let [_ (sync-profile/push-db-sync-config-to-worker! repo)]
+     (state/<invoke-db-worker :thread-api/db-sync-create-remote-graph
+                              repo graph-e2ee? graph-ready-for-use?))))
 
 (defn <rtc-delete-graph!
   [graph-uuid _schema-version]
@@ -300,6 +297,7 @@
          (-> (if (and graph-uuid base)
                (p/let [_ (js/Promise. user-handler/task--ensure-id&access-token)
                        graph (str config/db-version-prefix graph-name)
+                       _ (sync-profile/push-db-sync-config-to-worker! graph)
                        _ (<ensure-download-runtime-bound! graph)
                        _ (state/<invoke-db-worker :thread-api/db-sync-download-graph-by-id
                                                   graph graph-uuid graph-e2ee?)
@@ -425,7 +423,8 @@
     (reject-graph-operation-in-progress :upload operation)
     (do
       (state/set-state! :rtc/uploading? true)
-      (-> (p/let [_ (<sync-auth-state-to-db-worker!)
+      (-> (p/let [_ (sync-profile/push-db-sync-config-to-worker! repo)
+                  _ (<sync-auth-state-to-db-worker!)
                   _ (state/<invoke-db-worker :thread-api/db-sync-upload-graph repo)
                   _ (<get-remote-graphs)
                   _ (state/set-state! :rtc/uploading? false)

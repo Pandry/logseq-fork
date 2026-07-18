@@ -36,7 +36,9 @@
             [frontend.handler.repo-config :as repo-config-handler]
             [frontend.handler.route :as route-handler]
             [frontend.handler.shell :as shell-handler]
+            [frontend.handler.sync-profile :as sync-profile]
             [frontend.handler.ui :as ui-handler]
+            [frontend.handler.user :as user-handler]
             [frontend.mobile.util :as mobile-util]
             [frontend.modules.instrumentation.posthog :as posthog]
             [frontend.modules.outliner.pipeline :as pipeline]
@@ -129,6 +131,9 @@
     (p/do!
      (export/cancel-db-backup!)
      (state/set-state! :db/async-queries {})
+     ;; Swap the auth session when the target graph's sync profile uses a
+     ;; different OAuth provider than the current one.
+     (user-handler/activate-session-for-repo! graph)
      (graph-switch-on-persisted graph opts)
      (export/backup-db-graph (state/get-current-repo))
      (let [t2 (t/now)]
@@ -380,6 +385,12 @@
              (:major (db-schema/parse-schema-version graph-schema-version)))
           {:app db-schema/version
            :remote-graph graph-schema-version})
+  ;; A graph downloaded from a custom server should keep syncing against that
+  ;; server: inherit the current graph's sync profile.
+  (let [new-repo (str config/db-version-prefix graph-name)]
+    (when-let [profile (sync-profile/get-profile (state/get-current-repo))]
+      (when-not (sync-profile/get-profile new-repo)
+        (sync-profile/set-profile! new-repo profile))))
   (->
    (p/do!
     (when (util/mobile?)

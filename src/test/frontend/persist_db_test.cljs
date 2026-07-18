@@ -681,16 +681,14 @@
                original-ipc ipc/ipc
                original-start! remote/start!
                original-stop! remote/stop!
-               original-ws config/db-sync-ws-url
-               original-http config/db-sync-http-base]
+               original-custom-sync-url config/get-custom-sync-server-url]
            (reset-runtime-state!)
            (set! ipc/ipc (fn [channel repo]
                            (is (= "db-worker-runtime" channel))
                            (p/resolved {:base-url "http://127.0.0.1:9101"
                                         :auth-token nil
                                         :repo repo})))
-           (set! config/db-sync-ws-url (fn [] "wss://sync.example.test/sync/%s"))
-           (set! config/db-sync-http-base (fn [] "https://sync.example.test"))
+           (set! config/get-custom-sync-server-url (fn [] "https://sync.example.test"))
            (set! remote/start! (fn [{:keys [repo]}]
                                  (->FakeRemote repo
                                                (fn [qkw & args]
@@ -711,8 +709,7 @@
                             (set! ipc/ipc original-ipc)
                             (set! remote/start! original-start!)
                             (set! remote/stop! original-stop!)
-                            (set! config/db-sync-ws-url original-ws)
-                            (set! config/db-sync-http-base original-http)
+                            (set! config/get-custom-sync-server-url original-custom-sync-url)
                             (done)))))))
 
 (deftest electron-ensure-remote-pushes-markdown-mirror-setting-on-start-test

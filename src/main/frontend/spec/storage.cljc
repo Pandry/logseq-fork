@@ -30,6 +30,9 @@
 (s/def :copy/export-block-text-other-options map?)
 (s/def ::sync-server-url string?)
 (s/def ::publish-server-url string?)
+(s/def ::graph-sync-profiles map?)
+(s/def ::sync-profile-tokens map?)
+(s/def ::active-session-key string?)
 (s/def ::ls-mobile-tabs (s/coll-of string? :kind vector?))
 ;; Dynamic keys which aren't as easily validated:
 ;; :ls-pdf-last-page-*
@@ -72,4 +75,7 @@
             :copy/export-block-text-other-options
             ::sync-server-url
             ::publish-server-url
+            ::graph-sync-profiles
+            ::sync-profile-tokens
+            ::active-session-key
             ::ls-mobile-tabs]))

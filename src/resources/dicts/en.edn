@@ -28,6 +28,7 @@
  :account/reset-password "Reset password"
  :account/show-email-address "Show email address"
  :account/sign-in-error "Sign-in failed: {1}"
+ :account/sign-in-required-for-graph "This graph uses a different sign-in provider. Please sign in to sync it."
  :account/sign-in-session-error "This sign-in attempt is invalid or has expired, please try again."
  :account/sign-in-success "Signed in"
  :account/sign-up "Sign up"
@@ -1743,6 +1744,15 @@
  :settings.general/theme-dark "dark"
  :settings.general/theme-light "light"
  :settings.general/theme-system "system"
+
+ :settings.graph-sync/clear-success "Graph sync settings reset to the global defaults."
+ :settings.graph-sync/desc "Override the sync server URL and sign-in provider for this graph only. Fields left empty fall back to the global settings. Your authentication tokens will be sent to these servers, so only use trusted URLs."
+ :settings.graph-sync/reset "Use global defaults"
+ :settings.graph-sync/save-error "Failed to save graph sync settings: {1}"
+ :settings.graph-sync/save-success "Graph sync settings saved."
+ :settings.graph-sync/server-url-label "Sync server URL"
+ :settings.graph-sync/title "Graph Sync Server & Sign-in"
+ :settings.graph-sync/use-global-defaults "Global defaults"
 
  :settings.login-provider/authorize-endpoint-label "Authorize endpoint (optional override)"
  :settings.login-provider/clear-success "Sign-in provider reset to the default Logseq provider."

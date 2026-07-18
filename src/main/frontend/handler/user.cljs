@@ -15,13 +15,16 @@
             [frontend.debug :as debug]
             [frontend.flows :as flows]
             [frontend.handler.notification :as notification]
+            [frontend.handler.sync-profile :as sync-profile]
             [frontend.state :as state]
+            [frontend.storage :as storage]
             [frontend.util :as util]
             [logseq.common.path :as path]
             [goog.crypt :as crypt]
             [goog.crypt.Hmac]
             [goog.crypt.Sha256]
             [goog.crypt.base64 :as base64]
+            [lambdaisland.glogi :as log]
             [missionary.core :as m]
             [promesa.core :as p]))
 
@@ -145,12 +148,24 @@
      (set-token-to-localstorage! "" "" ""))
    (persist-auth-file!)))
 
+(defn- cache-active-session-tokens!
+  "Write the active tokens through to the per-provider session cache so
+   switching to a graph on another auth server and back doesn't force a
+   re-login. No-op without a refresh token."
+  []
+  (sync-profile/cache-tokens!
+   (sync-profile/get-active-session-key)
+   {:id-token (state/get-auth-id-token)
+    :access-token (:auth/access-token @state/state)
+    :refresh-token (state/get-auth-refresh-token)}))
+
 (defn set-tokens!
   ([id-token access-token]
    (state/set-auth-id-token id-token)
    (state/set-auth-access-token access-token)
    (set-token-to-localstorage! id-token access-token)
    (persist-auth-file!)
+   (cache-active-session-tokens!)
    (some->> (parse-jwt (state/get-auth-id-token))
             (reset! flows/*current-login-user)))
   ([id-token access-token refresh-token]
@@ -159,13 +174,14 @@
    (state/set-auth-refresh-token refresh-token)
    (set-token-to-localstorage! id-token access-token refresh-token)
    (persist-auth-file!)
+   (cache-active-session-tokens!)
    (some->> (parse-jwt (state/get-auth-id-token))
             (reset! flows/*current-login-user))))
 
 (defn- <refresh-tokens
   "return refreshed id-token, access-token"
   [refresh-token]
-  (let [{:keys [token-endpoint client-id]} (config/oauth-provider)]
+  (let [{:keys [token-endpoint client-id]} (sync-profile/oauth-provider)]
     (http/post token-endpoint
                {:form-params {:grant_type "refresh_token"
                               :client_id client-id
@@ -186,6 +202,9 @@
             (prn :debug :refresh-token-failed
                  :status (:status resp))
             (when invalid-grant?
+              ;; A dead refresh token must also leave the session cache,
+              ;; otherwise it would be reloaded on the next profile swap.
+              (sync-profile/clear-cached-tokens! (sync-profile/get-active-session-key))
               (clear-tokens)))
 
           ;; e.g. api return 500, server internal error
@@ -208,10 +227,16 @@
           (when (and (:id_token (:body resp)) (:access_token (:body resp)))
             (set-tokens! (:id_token (:body resp)) (:access_token (:body resp)))))))))
 
+(declare activate-session-for-repo!)
+
 (defn restore-tokens-from-localstorage
   "Refresh id-token&access-token, pull latest repos, returns nil when tokens are not available."
   []
   (println "restore-tokens-from-localstorage")
+  ;; The boot graph may use a different auth provider than the last active
+  ;; session (e.g. its sync profile changed); align them before restoring.
+  (when-let [boot-repo (storage/get :git/current-repo)]
+    (activate-session-for-repo! boot-repo))
   (let [refresh-token (js/localStorage.getItem "refresh-token")
         id-token (js/localStorage.getItem "id-token")
         access-token (js/localStorage.getItem "access-token")
@@ -278,12 +303,62 @@
           (state/pub-event! [:user/fetch-info-and-graphs])
           {:id-token id-token :access-token access-token :refresh-token refresh-token})))))
 
+(def ^:private logout-preserved-localstorage-keys
+  "Keys that survive a logout: per-graph sync profiles, cached sessions for
+   other providers, and the global custom sync/publish/OAuth-provider settings.
+   Logging out ends the active session; it shouldn't wipe server configuration."
+  ["graph-sync-profiles" "sync-profile-tokens" "active-session-key"
+   "sync-server-url" "publish-server-url"
+   "oauth-login-issuer" "oauth-login-client-id" "oauth-login-scope"
+   "oauth-login-authorize-endpoint" "oauth-login-token-endpoint"
+   "oauth-login-logout-endpoint"])
+
 (defn logout []
   (clear-e2ee-password!)
+  ;; Drop the active provider's cached session before snapshotting, so logout
+  ;; can't be undone by a later profile swap back to this provider.
+  (sync-profile/clear-cached-tokens! (sync-profile/get-active-session-key))
   (clear-tokens)
-  (.clear js/localStorage)
+  (let [preserved (into {}
+                        (keep (fn [k]
+                                (when-some [v (js/localStorage.getItem k)]
+                                  [k v])))
+                        logout-preserved-localstorage-keys)]
+    (.clear js/localStorage)
+    (doseq [[k v] preserved]
+      (js/localStorage.setItem k v)))
   (state/clear-user-info!)
   (reset! flows/*current-login-user :logout))
+
+(defn activate-session-for-repo!
+  "Ensure the active auth session matches `repo`'s effective OAuth provider.
+   When the provider differs from the active session's, stash the current
+   tokens in the per-provider cache and load the cached session for the new
+   provider (or clear tokens into a signed-out state when none is cached).
+   No-op when the provider is unchanged."
+  [repo]
+  (let [target-key (:session-key (sync-profile/resolve-profile repo))
+        active-key (sync-profile/get-active-session-key)]
+    (when (not= target-key active-key)
+      (log/info :sync-profile/session-swap {:repo repo
+                                            :from active-key
+                                            :to target-key})
+      (cache-active-session-tokens!)
+      (let [{:keys [id-token access-token refresh-token]}
+            (sync-profile/get-cached-tokens target-key)]
+        (sync-profile/set-active-session-key! target-key)
+        (state/set-state! :user/info nil)
+        (state/clear-user-info!)
+        (if (and (string? refresh-token) (not (string/blank? refresh-token)))
+          (do
+            (set-tokens! id-token access-token refresh-token)
+            ;; Re-fetch user info and remote graphs against the new provider's
+            ;; server; expired tokens are refreshed by the request wrapper.
+            (state/pub-event! [:user/fetch-info-and-graphs]))
+          (do
+            (clear-tokens)
+            (reset! flows/*current-login-user :logout)
+            (notification/show! (t :account/sign-in-required-for-graph) :warning)))))))
 
 (defn upgrade []
   (let [base-upgrade-url "https://logseqdemo.lemonsqueezy.com/checkout/buy/13e194b5-c927-41a8-af58-ed1a36d6000d"
@@ -330,6 +405,7 @@
   (boolean (or
             config/dev?
             (some? (config/get-custom-sync-server-url))
+            (some? (:sync-url (sync-profile/get-profile (state/get-current-repo))))
             (seq (set/intersection (state/user-groups) #{"team" "rtc_2025_07_10"})))))
 
 (defn alpha-user?

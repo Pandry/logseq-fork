@@ -9,6 +9,7 @@
             [frontend.context.i18n :refer [t]]
             [frontend.db.transact :as db-transact]
             [frontend.handler.notification :as notification]
+            [frontend.handler.sync-profile :as sync-profile]
             [frontend.handler.worker :as worker-handler]
             [frontend.persist-db.protocol :as protocol]
             [frontend.state :as state]
@@ -222,9 +223,7 @@
        (reset! state/*db-worker wrapped-worker)
        (-> (p/let [_ (state/<invoke-db-worker :thread-api/init)
                    _ (state/<invoke-db-worker :thread-api/set-db-sync-config
-                                              {:enabled? true
-                                               :ws-url (config/db-sync-ws-url)
-                                               :http-base (config/db-sync-http-base)})
+                                              (sync-profile/db-sync-config))
                    _ (state/pub-event! [:rtc/sync-app-state])
                    _ (log/info "init worker spent" (str (- (util/time-ms) t1) "ms"))
                    _ (sync-ui-state!)

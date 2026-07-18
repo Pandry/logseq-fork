@@ -13,6 +13,7 @@
             [frontend.handler.notification :as notification]
             [frontend.handler.repo-config :as repo-config-handler]
             [frontend.handler.route :as route-handler]
+            [frontend.handler.sync-profile :as sync-profile]
             [frontend.handler.ui :as ui-handler]
             [frontend.persist-db :as persist-db]
             [frontend.search :as search]
@@ -52,12 +53,18 @@
     (p/rejected (ex-info "Cannot delete the demo graph when it is the only graph"
                          {:code :demo-only-graph-delete
                           :repo url}))
-    (let [current-repo (state/get-current-repo)]
+    (let [current-repo (state/get-current-repo)
+          profile-session-key (:session-key (sync-profile/resolve-profile url))]
       (p/do!
        (db/remove-conn! url)
        (db-persist/delete-graph! url)
        (search/remove-db! url)
        (state/delete-repo! repo)
+       ;; Drop the graph's sync profile, and its cached auth session when no
+       ;; other graph (or the global provider) still uses that provider.
+       (sync-profile/remove-profile! url)
+       (when-not (sync-profile/session-key-in-use? profile-session-key url)
+         (sync-profile/clear-cached-tokens! profile-session-key))
        (when switch-graph?
          (if (= current-repo url)
            (do

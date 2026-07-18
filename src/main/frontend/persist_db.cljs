@@ -1,10 +1,10 @@
 (ns frontend.persist-db
   "Backend of DB based graph"
   (:require [electron.ipc :as ipc]
-            [frontend.config :as config]
             [frontend.context.i18n :refer [t]]
             [frontend.db.transact :as db-transact]
             [frontend.handler.notification :as notification]
+            [frontend.handler.sync-profile :as sync-profile]
             [frontend.handler.worker :as worker-handler]
             [frontend.persist-db.browser :as browser]
             [frontend.persist-db.protocol :as protocol]
@@ -179,9 +179,7 @@
 
 (defn- current-db-sync-config
   []
-  {:enabled? true
-   :ws-url (config/db-sync-ws-url)
-   :http-base (config/db-sync-http-base)})
+  (sync-profile/db-sync-config))
 
 (defn- <sync-markdown-mirror-setting!
   [repo]

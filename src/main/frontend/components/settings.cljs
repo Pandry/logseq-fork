@@ -14,11 +14,13 @@
             [frontend.db :as db]
             [frontend.dicts :as dicts]
             [frontend.handler.config :as config-handler]
+            [frontend.handler.db-based.rtc-flows :as rtc-flows]
             [frontend.handler.db-based.sync :as rtc-handler]
             [frontend.handler.global-config :as global-config-handler]
             [frontend.handler.notification :as notification]
             [frontend.handler.plugin :as plugin-handler]
             [frontend.handler.property :as property-handler]
+            [frontend.handler.sync-profile :as sync-profile]
             [frontend.handler.ui :as ui-handler]
             [frontend.handler.user :as user-handler]
             [frontend.mobile.util :as mobile-util]
@@ -619,10 +621,7 @@
   "Push the current sync URL config to the db worker so changes take effect
    without restarting the app."
   []
-  (state/<invoke-db-worker :thread-api/set-db-sync-config
-                           {:enabled? true
-                            :ws-url (config/db-sync-ws-url)
-                            :http-base (config/db-sync-http-base)}))
+  (sync-profile/push-db-sync-config-to-worker!))
 
 (hsx/defc sync-server-url-settings-container
   []
@@ -742,6 +741,72 @@
    {:left-label (t :settings-page/publish-server-url)
     :action (publish-server-url-button)}))
 
+(defn- provider-settings-input-field
+  [label value set-value! placeholder]
+  [:p.mt-2
+   [:label
+    [:strong label]
+    [:input.form-input.is-small
+     {:value value
+      :placeholder placeholder
+      :style {:width "100%"}
+      :on-change #(set-value! (util/evalue %))}]]])
+
+(defn- oauth-provider-form-fields
+  "The six custom OAuth provider inputs, shared between the global sign-in
+   provider dialog and the per-graph sync profile dialog."
+  [{:keys [issuer client-id scope authorize-endpoint token-endpoint logout-endpoint]}
+   {:keys [set-issuer! set-client-id! set-scope! set-authorize-endpoint! set-token-endpoint! set-logout-endpoint!]}]
+  [:div
+   (provider-settings-input-field (t :settings.login-provider/issuer-label) issuer set-issuer!
+                                  "https://auth.example.com")
+   (provider-settings-input-field (t :settings.login-provider/client-id-label) client-id set-client-id! "")
+   (provider-settings-input-field (t :settings.login-provider/scope-label) scope set-scope!
+                                  config/default-custom-oauth-scope)
+   (provider-settings-input-field (t :settings.login-provider/authorize-endpoint-label) authorize-endpoint set-authorize-endpoint!
+                                  "https://auth.example.com/authorize")
+   (provider-settings-input-field (t :settings.login-provider/token-endpoint-label) token-endpoint set-token-endpoint!
+                                  "https://auth.example.com/token")
+   (provider-settings-input-field (t :settings.login-provider/logout-endpoint-label) logout-endpoint set-logout-endpoint!
+                                  "https://auth.example.com/logout")])
+
+(defn- <resolve-provider-fields
+  "Trim and validate the raw custom-provider form fields. Resolves to nil when
+   the identifying fields are all blank (no custom provider), otherwise to the
+   full provider map with endpoints resolved via OIDC discovery when needed.
+   Rejects with a user-facing message (ex-data {:validation? true}) on invalid
+   input."
+  [{:keys [issuer client-id scope authorize-endpoint token-endpoint logout-endpoint]}]
+  (let [issuer' (string/trim issuer)
+        client-id' (string/trim client-id)
+        scope' (string/trim scope)
+        authorize' (string/trim authorize-endpoint)
+        token' (string/trim token-endpoint)
+        logout' (string/trim logout-endpoint)]
+    (cond
+      (every? string/blank? [issuer' client-id' authorize' token'])
+      (p/resolved nil)
+
+      (string/blank? client-id')
+      (p/rejected (ex-info (t :settings.login-provider/client-id-required-error) {:validation? true}))
+
+      (some #(and (seq %) (not (config/valid-oauth-url? %)))
+            [issuer' authorize' token' logout'])
+      (p/rejected (ex-info (t :settings.login-provider/url-invalid-error) {:validation? true}))
+
+      :else
+      (p/let [endpoints (oidc/<resolve-provider-endpoints
+                         {:issuer issuer'
+                          :authorize-endpoint authorize'
+                          :token-endpoint token'
+                          :logout-endpoint logout'})]
+        {:issuer issuer'
+         :client-id client-id'
+         :scope scope'
+         :authorize-endpoint (:authorize-endpoint endpoints)
+         :token-endpoint (:token-endpoint endpoints)
+         :logout-endpoint (:logout-endpoint endpoints)}))))
+
 (hsx/defc login-provider-settings-container
   []
   (let [[issuer set-issuer!] (hooks/use-state (or (config/get-custom-oauth-issuer) ""))
@@ -765,71 +830,45 @@
                             (set-value! ""))
                           (notification/show! (t :settings.login-provider/clear-success) :success))
         save! (fn []
-                (let [issuer' (string/trim issuer)
-                      client-id' (string/trim client-id)
-                      scope' (string/trim scope)
-                      authorize' (string/trim authorize-endpoint)
-                      token' (string/trim token-endpoint)
-                      logout' (string/trim logout-endpoint)]
-                  (cond
-                    (every? string/blank? [issuer' client-id' authorize' token'])
-                    (reset-provider!)
-
-                    (string/blank? client-id')
-                    (notification/show! (t :settings.login-provider/client-id-required-error) :error)
-
-                    (some #(and (seq %) (not (config/valid-oauth-url? %)))
-                          [issuer' authorize' token' logout'])
-                    (notification/show! (t :settings.login-provider/url-invalid-error) :error)
-
-                    :else
-                    (do
-                      (set-saving! true)
-                      (-> (p/let [endpoints (oidc/<resolve-provider-endpoints
-                                             {:issuer issuer'
-                                              :authorize-endpoint authorize'
-                                              :token-endpoint token'
-                                              :logout-endpoint logout'})]
-                            ;; Log out before persisting: logout clears
-                            ;; localStorage, which would wipe freshly saved
-                            ;; provider settings.
-                            (logout-current-session!)
-                            (config/set-custom-oauth-issuer! issuer')
-                            (config/set-custom-oauth-client-id! client-id')
-                            (config/set-custom-oauth-scope! scope')
-                            (config/set-custom-oauth-authorize-endpoint! (:authorize-endpoint endpoints))
-                            (config/set-custom-oauth-token-endpoint! (:token-endpoint endpoints))
-                            (config/set-custom-oauth-logout-endpoint! (:logout-endpoint endpoints))
-                            (notification/show! (t :settings.login-provider/save-success) :success))
-                          (p/catch (fn [error]
-                                     (notification/show!
-                                      (t :settings.login-provider/save-error (or (ex-message error) (str error)))
-                                      :error)))
-                          (p/finally #(set-saving! false)))))))
-        input-field (fn [label value set-value! placeholder]
-                      [:p.mt-2
-                       [:label
-                        [:strong label]
-                        [:input.form-input.is-small
-                         {:value value
-                          :placeholder placeholder
-                          :style {:width "100%"}
-                          :on-change #(set-value! (util/evalue %))}]]])]
+                (set-saving! true)
+                (-> (p/let [provider (<resolve-provider-fields
+                                      {:issuer issuer
+                                       :client-id client-id
+                                       :scope scope
+                                       :authorize-endpoint authorize-endpoint
+                                       :token-endpoint token-endpoint
+                                       :logout-endpoint logout-endpoint})]
+                      (if (nil? provider)
+                        (reset-provider!)
+                        (do
+                          ;; Log out before persisting so the new provider's
+                          ;; settings can't be mixed with the old session.
+                          (logout-current-session!)
+                          (config/set-custom-oauth-issuer! (:issuer provider))
+                          (config/set-custom-oauth-client-id! (:client-id provider))
+                          (config/set-custom-oauth-scope! (:scope provider))
+                          (config/set-custom-oauth-authorize-endpoint! (:authorize-endpoint provider))
+                          (config/set-custom-oauth-token-endpoint! (:token-endpoint provider))
+                          (config/set-custom-oauth-logout-endpoint! (:logout-endpoint provider))
+                          (notification/show! (t :settings.login-provider/save-success) :success))))
+                    (p/catch (fn [error]
+                               (notification/show!
+                                (if (:validation? (ex-data error))
+                                  (ex-message error)
+                                  (t :settings.login-provider/save-error (or (ex-message error) (str error))))
+                                :error)))
+                    (p/finally #(set-saving! false))))]
     [:div.cp__settings-login-provider-cnt
      [:h1.mb-2.text-2xl.font-bold (t :settings.login-provider/title)]
      [:div.p-2
       [:p.text-sm.opacity-70.mb-4 (t :settings.login-provider/desc)]
-      (input-field (t :settings.login-provider/issuer-label) issuer set-issuer!
-                   "https://auth.example.com")
-      (input-field (t :settings.login-provider/client-id-label) client-id set-client-id! "")
-      (input-field (t :settings.login-provider/scope-label) scope set-scope!
-                   config/default-custom-oauth-scope)
-      (input-field (t :settings.login-provider/authorize-endpoint-label) authorize-endpoint set-authorize-endpoint!
-                   "https://auth.example.com/authorize")
-      (input-field (t :settings.login-provider/token-endpoint-label) token-endpoint set-token-endpoint!
-                   "https://auth.example.com/token")
-      (input-field (t :settings.login-provider/logout-endpoint-label) logout-endpoint set-logout-endpoint!
-                   "https://auth.example.com/logout")
+      (oauth-provider-form-fields
+       {:issuer issuer :client-id client-id :scope scope
+        :authorize-endpoint authorize-endpoint :token-endpoint token-endpoint
+        :logout-endpoint logout-endpoint}
+       {:set-issuer! set-issuer! :set-client-id! set-client-id! :set-scope! set-scope!
+        :set-authorize-endpoint! set-authorize-endpoint! :set-token-endpoint! set-token-endpoint!
+        :set-logout-endpoint! set-logout-endpoint!})
       [:p.pt-2.flex.gap-2
        (shui/button
         {:size :sm
@@ -859,6 +898,115 @@
   (row-with-button-action
    {:left-label (t :settings.login-provider/title)
     :action (login-provider-button)}))
+
+(hsx/defc graph-sync-profile-settings-container
+  "Per-graph override of the sync server URL and sign-in provider. Blank
+   fields fall back to the global settings."
+  [repo]
+  (let [profile (sync-profile/get-profile repo)
+        oauth (:oauth profile)
+        [sync-url set-sync-url!] (hooks/use-state (or (:sync-url profile) ""))
+        [issuer set-issuer!] (hooks/use-state (or (:issuer oauth) ""))
+        [client-id set-client-id!] (hooks/use-state (or (:client-id oauth) ""))
+        [scope set-scope!] (hooks/use-state (or (:scope oauth) ""))
+        [authorize-endpoint set-authorize-endpoint!] (hooks/use-state (or (:authorize-endpoint oauth) ""))
+        [token-endpoint set-token-endpoint!] (hooks/use-state (or (:token-endpoint oauth) ""))
+        [logout-endpoint set-logout-endpoint!] (hooks/use-state (or (:logout-endpoint oauth) ""))
+        [saving? set-saving!] (hooks/use-state false)
+        [has-profile? set-has-profile!] (hooks/use-state (some? profile))
+        apply-profile! (fn []
+                         ;; Only the currently open graph is affected right
+                         ;; away: swap the auth session, repush the worker sync
+                         ;; config + auth state, and restart sync. Other graphs
+                         ;; pick their profile up when switched to.
+                         (when (= repo (state/get-current-repo))
+                           (user-handler/activate-session-for-repo! repo)
+                           (state/pub-event! [:rtc/sync-app-state])
+                           (-> (p/do!
+                                (sync-profile/push-db-sync-config-to-worker! repo)
+                                (rtc-handler/<rtc-stop!))
+                               (p/then (fn [_] (rtc-flows/trigger-rtc-start repo)))
+                               (p/catch #(log/error :graph-sync-profile/apply-failed %)))))
+        reset-profile! (fn []
+                         (sync-profile/remove-profile! repo)
+                         (set-has-profile! false)
+                         (doseq [set-value! [set-sync-url! set-issuer! set-client-id! set-scope!
+                                             set-authorize-endpoint! set-token-endpoint! set-logout-endpoint!]]
+                           (set-value! ""))
+                         (apply-profile!)
+                         (notification/show! (t :settings.graph-sync/clear-success) :success))
+        save! (fn []
+                (let [sync-url' (string/trim sync-url)]
+                  (if (and (seq sync-url') (not (config/valid-sync-server-url? sync-url')))
+                    (notification/show! (t :settings.sync-server/url-invalid-error) :error)
+                    (do
+                      (set-saving! true)
+                      (-> (p/let [provider (<resolve-provider-fields
+                                            {:issuer issuer
+                                             :client-id client-id
+                                             :scope scope
+                                             :authorize-endpoint authorize-endpoint
+                                             :token-endpoint token-endpoint
+                                             :logout-endpoint logout-endpoint})]
+                            (if (and (string/blank? sync-url') (nil? provider))
+                              (reset-profile!)
+                              (do
+                                (sync-profile/set-profile! repo {:sync-url sync-url'
+                                                                 :oauth provider})
+                                (set-has-profile! true)
+                                (apply-profile!)
+                                (notification/show! (t :settings.graph-sync/save-success) :success))))
+                          (p/catch (fn [error]
+                                     (notification/show!
+                                      (if (:validation? (ex-data error))
+                                        (ex-message error)
+                                        (t :settings.graph-sync/save-error (or (ex-message error) (str error))))
+                                      :error)))
+                          (p/finally #(set-saving! false)))))))]
+    [:div.cp__settings-graph-sync-profile-cnt
+     [:h1.mb-2.text-2xl.font-bold (t :settings.graph-sync/title)]
+     [:div.p-2
+      [:p.text-sm.opacity-70.mb-4 (t :settings.graph-sync/desc)]
+      (provider-settings-input-field (t :settings.graph-sync/server-url-label) sync-url set-sync-url!
+                                     (or (config/get-custom-sync-server-url) config/default-db-sync-http-base))
+      (oauth-provider-form-fields
+       {:issuer issuer :client-id client-id :scope scope
+        :authorize-endpoint authorize-endpoint :token-endpoint token-endpoint
+        :logout-endpoint logout-endpoint}
+       {:set-issuer! set-issuer! :set-client-id! set-client-id! :set-scope! set-scope!
+        :set-authorize-endpoint! set-authorize-endpoint! :set-token-endpoint! set-token-endpoint!
+        :set-logout-endpoint! set-logout-endpoint!})
+      [:p.pt-2.flex.gap-2
+       (shui/button
+        {:size :sm
+         :disabled saving?
+         :on-click save!}
+        (t :ui/save))
+       (when has-profile?
+         (shui/button
+          {:size :sm
+           :variant :outline
+           :disabled saving?
+           :on-click reset-profile!}
+          (t :settings.graph-sync/reset)))]]]))
+
+(hsx/defc graph-sync-profile-button
+  [repo]
+  (let [profile (sync-profile/get-profile repo)]
+    (ui/button [:span.flex.items-center
+                [:span.pr-1
+                 (cond
+                   (:sync-url profile) (:sync-url profile)
+                   (some? profile) (t :settings.login-provider/custom-label)
+                   :else (t :settings.graph-sync/use-global-defaults))]
+                (ui/icon "edit")]
+               :class "text-sm"
+               :on-click #(state/pub-event! [:go/graph-sync-profile-settings repo]))))
+
+(defn graph-sync-profile-row [repo]
+  (row-with-button-action
+   {:left-label (t :settings.graph-sync/title)
+    :action (graph-sync-profile-button repo)}))
 
 (hsx/defc user-proxy-settings
   [{:keys [type protocol host port] :as agent-opts}]
@@ -1024,6 +1172,9 @@
      (sync-server-url-row)
      (publish-server-url-row)
      (login-provider-row)
+     (when-let [repo (state/get-current-repo)]
+       (when (config/db-based-graph? repo)
+         (graph-sync-profile-row repo)))
      (when (util/electron?) (https-user-agent-row https-agent-opts))
      (when (util/electron?) (auto-chmod-row t))
      ;; (clear-cache-row t)

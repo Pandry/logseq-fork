@@ -34,6 +34,7 @@
             [frontend.handler.reaction :as reaction-handler]
             [frontend.handler.repo :as repo-handler]
             [frontend.handler.route :as route-handler]
+            [frontend.handler.sync-profile :as sync-profile]
             [frontend.handler.user :as user-handler]
             [frontend.modules.instrumentation.sentry :as sentry-event]
             [frontend.state :as state]
@@ -110,6 +111,11 @@
   (shui/dialog-open!
    (settings/login-provider-settings-container)
    {:id :login-provider-panel :center? true :class "lg:max-w-2xl"}))
+
+(defmethod events/handle :go/graph-sync-profile-settings [[_ repo]]
+  (shui/dialog-open!
+   (settings/graph-sync-profile-settings-container repo)
+   {:id :graph-sync-profile-panel :center? true :class "lg:max-w-2xl"}))
 
 (defmethod events/handle :redirect-to-home [_]
   (page-handler/create-today-journal!)
@@ -433,9 +439,7 @@
     (-> (p/do!
          (state/pub-event! [:rtc/sync-app-state])
          (state/<invoke-db-worker :thread-api/set-db-sync-config
-                                  {:enabled? true
-                                   :ws-url (config/db-sync-ws-url)
-                                   :http-base (config/db-sync-http-base)})
+                                  (sync-profile/db-sync-config))
          (state/<invoke-db-worker :thread-api/db-sync-ensure-user-rsa-keys))
         (p/catch (fn [error]
                    (log/error :db-sync/ensure-user-rsa-keys-failed error)

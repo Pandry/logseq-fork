@@ -28,6 +28,7 @@
  :account/reset-password "重置密码"
  :account/show-email-address "显示邮箱地址"
  :account/sign-in-error "登录失败：{1}"
+ :account/sign-in-required-for-graph "此图谱使用不同的登录提供方，请登录后再同步。"
  :account/sign-in-session-error "此次登录请求无效或已过期，请重试。"
  :account/sign-in-success "已登录"
  :account/sign-up "注册"
@@ -1743,6 +1744,15 @@
  :settings.general/theme-dark "深色模式"
  :settings.general/theme-light "浅色模式"
  :settings.general/theme-system "跟随系统"
+
+ :settings.graph-sync/clear-success "图谱同步设置已重置为全局默认。"
+ :settings.graph-sync/desc "仅为此图谱覆盖同步服务器 URL 和登录提供方。留空的字段将回退到全局设置。你的身份验证令牌会发送到这些服务器，因此只应使用可信的 URL。"
+ :settings.graph-sync/reset "使用全局默认"
+ :settings.graph-sync/save-error "保存图谱同步设置失败：{1}"
+ :settings.graph-sync/save-success "图谱同步设置已保存。"
+ :settings.graph-sync/server-url-label "同步服务器 URL"
+ :settings.graph-sync/title "图谱同步服务器与登录"
+ :settings.graph-sync/use-global-defaults "全局默认"
 
  :settings.login-provider/authorize-endpoint-label "授权端点（可选覆盖）"
  :settings.login-provider/clear-success "登录提供方已重置为默认的 Logseq 提供方。"
